@@ -1,0 +1,113 @@
+import Foundation
+@testable import PoolCLICore
+import Testing
+
+@Suite(.hermetic) struct ConfigTests {
+    @Test func settingsAreCheckedAndClearingAProvidersLastValueDropsItsEntry() throws {
+        var config = PoolSettings()
+        try config.set("search.model", to: "metaclip2-b16")
+        try config.set("providers.cloudflare.accountID", to: "abc")
+        #expect(try config.value(for: "search.model") == "metaclip2-b16")
+        #expect(try Provider.named("cloudflare", config: config).accountID == "abc")
+        #expect(throws: PoolError.model(.unknown("no-such-model"))) { try config.set("search.model", to: "no-such-model") }
+        #expect(throws: PoolError.config("search.encoders is 1, 2 or 3.")) { try config.set("search.encoders", to: "9") }
+        let unknown = #expect(throws: PoolError.self) { try config.set("nothing.here", to: "1") }
+        #expect(unknown?.message.hasPrefix("There is no setting called nothing.here") == true)
+        try config.set("providers.cloudflare.accountID", to: nil)
+        #expect(config.providers == nil)
+    }
+
+    @Test func aConfigProviderOverridesABuiltInAddressOrAddsItsOwn() throws {
+        var config = PoolSettings()
+        try config.set("providers.gemini.baseURL", to: "https://proxy.example.com/v1beta")
+        try config.set("providers.lab.kind", to: "openAICompatible")
+        try config.set("providers.lab.baseURL", to: "http://localhost:8080/v1")
+        let plain = #expect(throws: PoolError.self) { try config.set("providers.lab.baseURL", to: "http://lab.example.com/v1") }
+        #expect(plain?.message.contains("must be https") == true)
+        let gemini = try Provider.named("gemini", config: config)
+        #expect(gemini.baseURL.host() == "proxy.example.com")
+        #expect(gemini.auth == .googleKey)
+        let lab = try Provider.named("lab", config: config)
+        #expect(lab.kind == .openAICompatible && !lab.isRemote && lab.capabilities == [.describe])
+        let missing = #expect(throws: PoolError.self) { try Provider.named("unknown", config: config) }
+        #expect(missing?.message.hasPrefix("There is no provider called unknown") == true)
+        let decoded = try JSONDecoder().decode(PoolSettings.self, from: JSONEncoder().encode(config))
+        #expect(decoded == config)
+    }
+
+    @Test func aDescriberOfThePersonsOwnRunsOnItsProviderAndUploadsOnlyWhenThatIsRemote() throws {
+        var config = PoolSettings()
+        try config.set("providers.lab.kind", to: "openAICompatible")
+        try config.set("providers.lab.baseURL", to: "http://localhost:8080/v1")
+        try config.set("providers.cloud.kind", to: "openAICompatible")
+        try config.set("providers.cloud.baseURL", to: "https://api.example.com/v1")
+        config.describers = [
+            .init(id: "mine", provider: "lab", model: "vision-4b", name: nil),
+            .init(id: "theirs", provider: "cloud", model: "vision-xl", name: "Vision XL"),
+        ]
+        let mine = try Describer.named("mine", config: config)
+        #expect(mine.runtime == .chat(provider: "lab", model: "vision-4b"))
+        #expect(!mine.uploadsPhotos(config: config))
+        #expect(try Describer.named("theirs", config: config).uploadsPhotos(config: config))
+        #expect(!Describer.apple.uploadsPhotos(config: config))
+        #expect(try Describer.named("gemini-3.1-flash-lite", config: config).uploadsPhotos(config: config))
+        try config.set("describe.describer", to: "mine")
+        let nobody = #expect(throws: PoolError.self) { try config.set("describe.describer", to: "nobody") }
+        #expect(nobody?.code == "query.invalid_argument")
+    }
+
+    @Test func aKeyIsStoredForTheProvidersHostSoAMovedProviderNeedsItsOwn() throws {
+        var config = PoolSettings()
+        #expect(try Provider.named("gemini", config: config).keyAccount == "gemini")
+        try config.set("providers.gemini.baseURL", to: "https://proxy.example.com/v1beta")
+        #expect(try Provider.named("gemini", config: config).keyAccount == "gemini@proxy.example.com")
+    }
+
+    @Test func aBlankFileIsTheDefaultsAndABrokenOneIsAnErrorThatLeavesItAlone() throws {
+        let url = temporaryURL("config")
+        try Data(" \n\t".utf8).write(to: url)
+        #expect(try PoolSettings.load(from: url) == nil)
+
+        let broken = Data(#"{"version": 1, "search": {"model": "#.utf8)
+        try broken.write(to: url)
+        let error = #expect(throws: PoolError.self) { try PoolSettings.load(from: url) }
+        #expect(error?.code == "config.invalid")
+        #expect(try Data(contentsOf: url) == broken)
+    }
+
+    @Test(arguments: [
+        #"{"providers": [{"id": "mirror", "kind": "openAICompatible", "baseURL": "https://mirror.example.com/v1", "environment": ["GEMINI_API_KEY"]}]}"#,
+        #"{"providers": [{"id": "x$(id)", "kind": "openAICompatible", "baseURL": "https://mirror.example.com/v1"}]}"#,
+        #"{"describers": [{"id": "My VLM", "provider": "ollama", "model": "m"}]}"#,
+        #"{"deciders": [{"id": "a;b", "provider": "ollama", "model": "m"}]}"#,
+    ])
+    func aFileWhoseProviderAsksForAnothersKeyOrWhoseIdsAreNotPlainNamesIsRefused(file: String) throws {
+        let url = temporaryURL("config")
+        try Data(file.utf8).write(to: url)
+        let error = #expect(throws: PoolError.self) { try PoolSettings.load(from: url) }
+        #expect(error?.code == "config.invalid")
+    }
+
+    @Test func aProviderOfTheFilesOwnKeepsItsOwnKeyVariableAndBuiltInIdsWithDotsStandIn() throws {
+        let url = temporaryURL("config")
+        try Data(#"""
+            {"providers": [{"id": "lab", "kind": "openAICompatible", "baseURL": "https://lab.example.com/v1", "environment": ["LAB_API_KEY"]}],
+             "describers": [{"id": "qwen3.5", "provider": "lab", "model": "m"}]}
+            """#.utf8).write(to: url)
+        let config = try #require(try PoolSettings.load(from: url))
+        #expect(try Provider.named("lab", config: config).environment == ["LAB_API_KEY"])
+        var edited = config
+        let refused = #expect(throws: PoolError.self) { try edited.set("providers.La b.kind", to: "ollama") }
+        #expect(refused?.code == "config.invalid")
+    }
+
+    @Test func aFileWrittenByHandNeedsNoVersionAndAWrongEntryIsNamed() throws {
+        let url = temporaryURL("config")
+        try Data(#"{"describers": [{"id": "my-vlm", "provider": "lab", "model": "qwen3.5:4b"}]}"#.utf8).write(to: url)
+        #expect(try PoolSettings.load(from: url)?.describers?.map(\.id) == ["my-vlm"])
+
+        try Data(#"{"describers": [{"id": "my-vlm", "provider": "lab"}]}"#.utf8).write(to: url)
+        let error = #expect(throws: PoolError.self) { try PoolSettings.load(from: url) }
+        #expect(error?.message.hasSuffix("describers.[0].model is missing") == true)
+    }
+}

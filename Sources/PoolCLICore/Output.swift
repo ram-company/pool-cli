@@ -1,0 +1,209 @@
+public import Foundation
+
+/// Versioned JSON envelopes; a schema changes only with a new version.
+public enum Output: Sendable {
+    public static let encoder: JSONEncoder = {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        encoder.dateEncodingStrategy = .iso8601
+        // A score that is not a number must not cost the whole document.
+        encoder.nonConformingFloatEncodingStrategy = .convertToString(positiveInfinity: "Infinity", negativeInfinity: "-Infinity", nan: "NaN")
+        return encoder
+    }()
+
+    struct Success<Data: Encodable>: Encodable {
+        let schema: String
+        let success = true
+        let data: Data
+        let next: [Next]?
+    }
+
+    struct Failure: Encodable {
+        struct Body: Encodable {
+            let code: String
+            let message: String
+            let hint: String?
+            let retrySafe: Bool
+            let suggestions: [String]?
+            let progress: IndexProgress?
+        }
+
+        let schema = "pool.error/1"
+        let success = false
+        let error: Body
+        let next: [Next]?
+    }
+
+    private struct Listing<Item: Encodable, Extra: Encodable>: Encodable {
+        let items: [Item]
+        let totalCount: Int
+        let extra: Extra?
+
+        enum Key: String, CodingKey { case items, totalCount }
+
+        func encode(to encoder: any Encoder) throws {
+            try extra?.encode(to: encoder)
+            var container = encoder.container(keyedBy: Key.self)
+            try container.encode(items, forKey: .items)
+            try container.encode(totalCount, forKey: .totalCount)
+        }
+    }
+
+    private struct Nothing: Encodable { }
+
+    /// Every listing command's document: the items, and how many there are in all when a limit cut them.
+    public static func list<Item: Encodable>(_ schema: String, _ items: [Item], totalCount: Int? = nil, next: [Next] = []) -> String {
+        envelope(schema, Listing<Item, Nothing>(items: items, totalCount: totalCount ?? items.count, extra: nil), next: next)
+    }
+
+    /// A listing with facts about the whole of it beside `items`: `extra`'s own keys.
+    public static func list<Item: Encodable>(_ schema: String, _ items: [Item], totalCount: Int? = nil, extra: some Encodable, next: [Next] = []) -> String {
+        envelope(schema, Listing(items: items, totalCount: totalCount ?? items.count, extra: extra), next: next)
+    }
+
+    /// `next` names the commands that usually follow, so an agent never has to guess one.
+    public static func envelope(_ schema: String, _ data: some Encodable, next: [Next] = []) -> String {
+        json(Success(schema: schema, data: data, next: next.isEmpty ? nil : next))
+    }
+
+    public static func envelope(_ error: PoolError, next extra: [Next] = []) -> String {
+        let next = error.next + extra
+        var progress: IndexProgress?
+        if case .indexing(let value) = error { progress = value }
+        return json(Failure(error: .init(
+            code: error.code, message: error.message, hint: error.hint, retrySafe: error.isRetrySafe,
+            suggestions: error.suggestions.isEmpty ? nil : error.suggestions, progress: progress,
+        ), next: next.isEmpty ? nil : next))
+    }
+
+    /// Text from files and the library made safe to print on a terminal (PoolKit's `PeopleNames.terminalSafe`).
+    public static func terminalSafe(_ text: String) -> String {
+        PeopleNames.terminalSafe(text)
+    }
+
+    public static func json(_ value: some Encodable) -> String {
+        do {
+            return String(decoding: try encoder.encode(value), as: UTF8.self)
+        } catch {
+            // Every document is pool's own type: an empty one printed as a success would be a lie.
+            preconditionFailure("A pool document failed to encode: \(error)")
+        }
+    }
+}
+
+/// A command that usually comes next, and when to run it.
+public struct Next: Sendable, Hashable, Codable {
+    public var command: String
+    public var why: String
+
+    public init(_ command: String, why: String) {
+        self.command = command
+        self.why = why
+    }
+}
+
+/// A filter whose opt-in job has not read every photo, as `data.filterCoverage` lists it.
+public struct FilterCoverageRow: Sendable, Hashable, Encodable {
+    /// The option as typed.
+    public var filter: String
+    public var covered: Int
+    public var of: Int
+    /// The command whose job covers the rest.
+    public var job: String
+
+    public init(_ coverage: FilterCoverage) {
+        (filter, job) = switch coverage.filter {
+        case .words: ("--words", "pool index --read-text")
+        case .creator: ("--creator", "pool index --creators")
+        case .hybrid: ("--hybrid", "pool index --read-text")
+        case .alone: ("--alone", "pool index --people")
+        }
+        covered = coverage.covered
+        of = coverage.of
+    }
+}
+
+/// A `--place` name taken to mean another spelling or several places, as `data.resolved` lists it.
+public struct ResolvedPlaceRow: Sendable, Hashable, Encodable {
+    public var filter = "--place"
+    public var asked: String
+    public var places: [String]
+
+    public init(_ place: ResolvedPlace) {
+        asked = place.asked
+        places = place.places
+    }
+}
+
+public struct MatchRow: Sendable, Hashable, Codable {
+    public var id: String
+    public var date: Date?
+    /// The same moment on this Mac's clock, which is what `--from` and `--to` compare with.
+    public var localDate: String?
+    public var kind: String
+    /// Seconds, for videos and Live Photos.
+    public var duration: Double?
+    public var latitude: Double?
+    public var longitude: Double?
+    public var score: Double?
+    public var area: Int?
+    public var areaName: String?
+    public var meters: Double?
+    /// Seconds into a video where the best-matching frame is.
+    public var moment: Double?
+    public var favorite: Bool
+    public var screenshot: Bool
+    /// The event the photo belongs to, for `--event`.
+    public var event: Int64?
+    /// "Tbilisi, Georgia".
+    public var place: String?
+
+    public init(_ match: Match) {
+        id = match.photo.id
+        date = match.photo.creationDate
+        localDate = match.photo.creationDate?.formatted(Date.ISO8601FormatStyle(timeZone: .current).timeZoneSeparator(.colon))
+        kind = match.photo.kind.rawValue
+        duration = match.photo.duration > 0 ? (match.photo.duration * 10).rounded() / 10 : nil
+        latitude = match.photo.location?.latitude
+        longitude = match.photo.location?.longitude
+        score = match.score.map { ($0 * 10_000).rounded() / 10_000 }
+        area = match.area?.index
+        areaName = match.area?.name
+        meters = match.area?.meters
+        moment = match.moment.map { ($0 * 10).rounded() / 10 }
+        favorite = match.photo.isFavorite
+        screenshot = match.photo.isScreenshot
+        event = match.photo.event
+        place = match.photo.place
+    }
+
+    public init(_ record: PhotoRecord) {
+        self.init(Match(photo: record, score: nil, area: nil))
+    }
+}
+
+extension String {
+    /// The form album and person names are compared in: lower case with composed letters.
+    var nameKey: String { PeopleNames.key(self) }
+}
+
+extension AreaSearch {
+    /// The input GeoJSON with each feature's `properties.pool` set to its result.
+    public static func geoJSON(_ collection: AreaCollection, results: [AreaResult]) -> String {
+        let features: [Any] = zip(collection.features, results).map { data, result in
+            var feature = ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any]) ?? [:]
+            var properties = feature["properties"] as? [String: Any] ?? [:]
+            let encoded = (try? Output.encoder.encode(result)).flatMap { try? JSONSerialization.jsonObject(with: $0) }
+            if var pool = encoded as? [String: Any] {
+                pool["feature"] = nil
+                pool["name"] = nil
+                properties["pool"] = pool
+            }
+            feature["properties"] = properties
+            return feature
+        }
+        let root: [String: Any] = ["type": "FeatureCollection", "features": features]
+        guard let data = try? JSONSerialization.data(withJSONObject: root, options: [.sortedKeys, .withoutEscapingSlashes]) else { return "{}" }
+        return String(decoding: data, as: UTF8.self)
+    }
+}

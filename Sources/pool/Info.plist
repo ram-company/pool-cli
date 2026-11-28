@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleIdentifier</key>
+	<string>day.pool.cli</string>
+	<key>CFBundleDisplayName</key>
+	<string>Pool CLI</string>
+	<key>CFBundleName</key>
+	<string>Pool CLI</string>
+	<key>CFBundleExecutable</key>
+	<string>pool</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleIconFile</key>
+	<string>PoolCLI</string>
+	<key>CFBundleIconName</key>
+	<string>PoolCLI</string>
+	<key>LSUIElement</key>
+	<true/>
+	<key>CFBundleShortVersionString</key>
+	<string>0.1.0</string>
+	<key>CFBundleVersion</key>
+	<string>1</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>pool reads your photo library to index and search it. Nothing is uploaded unless you choose a remote model and agree to it.</string>
+</dict>
+</plist>

@@ -1,0 +1,97 @@
+{
+  "fill-specializations": [
+    {
+      "value": {
+        "automatic-gradient": "extended-srgb:0.00000,0.53333,1.00000,1.00000"
+      }
+    },
+    {
+      "appearance": "tinted",
+      "value": "automatic"
+    }
+  ],
+  "groups": [
+    {
+      "name": "Coping",
+      "layers": [
+        {
+          "glass": false,
+          "name": "ladder",
+          "image-name-specializations": [
+            {
+              "value": "ladder-light.png"
+            },
+            {
+              "appearance": "dark",
+              "value": "ladder-dark.png"
+            },
+            {
+              "appearance": "tinted",
+              "value": "ladder-mono.png"
+            }
+          ]
+        },
+        {
+          "glass": false,
+          "name": "coping",
+          "image-name-specializations": [
+            {
+              "value": "coping-light.png"
+            },
+            {
+              "appearance": "dark",
+              "value": "coping-dark.png"
+            },
+            {
+              "appearance": "tinted",
+              "value": "coping-mono.png"
+            }
+          ]
+        }
+      ],
+      "shadow": {
+        "kind": "none",
+        "opacity": 0.5
+      },
+      "specular": false,
+      "translucency": {
+        "enabled": false,
+        "value": 0.2
+      }
+    },
+    {
+      "name": "Dry floor",
+      "layers": [
+        {
+          "glass": false,
+          "name": "floor",
+          "image-name-specializations": [
+            {
+              "value": "floor-light.png"
+            },
+            {
+              "appearance": "dark",
+              "value": "floor-dark.png"
+            },
+            {
+              "appearance": "tinted",
+              "value": "floor-mono.png"
+            }
+          ]
+        }
+      ],
+      "shadow": {
+        "kind": "none",
+        "opacity": 0.5
+      },
+      "specular": false,
+      "translucency": {
+        "enabled": false,
+        "value": 0.2
+      }
+    }
+  ],
+  "supported-platforms": {
+    "squares": ["macOS"]
+  }
+}

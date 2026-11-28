@@ -1,0 +1,184 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+pool="$1"
+work="$2"
+
+# Seconds per call. With each call's 10 s of grace these sum to 1,530 s, which must stay under the
+# end-to-end step's timeout-minutes in .github/workflows/sdk-cli.yml (27 min, 1,620 s), so the script names the hang.
+images_deadline=120
+version_deadline=30
+sources_deadline=30
+index_deadline=900
+search_deadline=120
+doctor_deadline=60
+change_deadline=30
+telemetry_deadline=60
+telemetry_status_deadline=15
+pipe_deadline=15
+
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+images="$work/images"
+out="$work/out"
+mkdir -p "$images" "$out" "$work/data"
+
+export POOL_DATA="$work/data"
+export POOL_DATABASE="$work/data/index.sqlite"
+export POOL_CONFIG="$work/config.json"
+
+fail() {
+  echo "::error::$1" >&2
+  exit 1
+}
+
+# Runs a command in its own process group for at most <seconds>, then sends the group SIGTERM, SIGKILL
+# 10 s later, and exits 142: the copy of itself pool relaunches is in the group, so it cannot outlive the call.
+# Ctrl-C and a stop of the script reach only this wrapper, so it stops the group the same way.
+bounded() {
+  perl -e '
+    use POSIX ":sys_wait_h";
+    my $seconds = shift;
+    my $pid = fork // die "fork: $!";
+    if ($pid == 0) { setpgrp(0, 0); exec @ARGV or die "exec $ARGV[0]: $!" }
+    setpgrp($pid, $pid);
+    my $stop = sub {
+      my $status = shift;
+      kill "TERM", -$pid;
+      for (1 .. 10) { last unless kill 0, -$pid; waitpid($pid, WNOHANG); sleep 1 }
+      kill "KILL", -$pid;
+      waitpid $pid, 0;
+      exit $status;
+    };
+    $SIG{ALRM} = sub { $stop->(142) };
+    $SIG{INT} = sub { $stop->(130) };
+    $SIG{TERM} = $SIG{HUP} = sub { $stop->(143) };
+    alarm $seconds;
+    waitpid $pid, 0;
+    exit($? & 127 ? 128 + ($? & 127) : $? >> 8);
+  ' "$@"
+}
+
+run_pool() {
+  local seconds="$1" name="$2"
+  shift 2
+  local status=0
+  bounded "$seconds" "$pool" "$@" < /dev/null > "$out/$name.json" 2> "$out/$name.err" || status=$?
+  if [[ "$status" -eq 130 || "$status" -eq 143 ]]; then
+    echo "pool $* was stopped" >&2
+    exit "$status"
+  fi
+  if [[ "$status" -ne 0 ]]; then
+    cat "$out/$name.err" >&2
+    cat "$out/$name.json" >&2
+    if [[ "$status" -eq 142 ]]; then
+      fail "pool $* did not finish within ${seconds} s and was stopped; its output is above"
+    fi
+    fail "pool $* exited with $status"
+  fi
+}
+
+# Reads one JSON document and runs a Python expression on it as `d`; a false result fails the step.
+check() {
+  local name="$1" expression="$2" message="$3"
+  python3 - "$out/$name.json" "$expression" <<'PY' || fail "$message (see $name.json above)"
+import json, sys
+d = json.load(open(sys.argv[1]))
+if not eval(sys.argv[2]):
+    print(json.dumps(d, indent=2), file=sys.stderr)
+    sys.exit(1)
+PY
+}
+
+count="$(bounded "$images_deadline" swift "$here/make-images.swift" "$images")" \
+  || fail "generating the images failed or took longer than ${images_deadline} s"
+[[ "$count" -gt 0 ]] || fail "no images were generated"
+
+run_pool "$version_deadline" version --version
+run_pool "$sources_deadline" sources-add sources add "$images"
+check sources-add "d['success']" "pool sources add did not succeed"
+run_pool "$index_deadline" index index
+check index "d['success'] and d['data']['index']['embedded'] == $count" "pool index did not embed all $count images"
+check index "d['data']['index']['failed'] == 0 and d['data']['index']['progress']['failed'] == 0" "pool index failed on some images"
+check index "d['data']['index']['progress']['embedded'] == d['data']['index']['progress']['total'] == $count" "the index does not hold every image"
+# A failed download of the head is only a warning to pool index, so its absence is named here; it is placed only once its hash matches.
+[[ -f "$POOL_DATA/photo-categories.json" ]] || { cat "$out/index.err" >&2; fail "pool index did not install the photo category head"; }
+
+run_pool "$search_deadline" search search "a red circle" --limit 3
+check search "len(d['data']['matches']) > 0" "pool search returned no matches"
+check search "d['data']['matches'][0]['id'].endswith('/red-circle.png')" "the best match for a red circle is not red-circle.png"
+
+# What telemetry would record for a search, printed and never kept: the command, the names of its
+# options and how it ended. Nothing typed may be in it: not the text, a value, a name, a place or a path.
+# The search itself is refused, since the index knows no such person: 64, and anything else is named here.
+searched=0
+bounded "$telemetry_deadline" env POOL_TELEMETRY_DEBUG=1 "$pool" search "a red circle" --limit 3 \
+  --caption privatecaption --person privateperson --near 41.7151,44.8271 < /dev/null > /dev/null 2> "$out/telemetry.err" || searched=$?
+if [[ "$searched" -eq 130 || "$searched" -eq 143 ]]; then exit "$searched"; fi
+[[ "$searched" -ne 142 ]] || fail "the search that prints its telemetry event did not finish within ${telemetry_deadline} s and was stopped"
+[[ "$searched" -eq 64 ]] || { cat "$out/telemetry.err" >&2; fail "the search that prints its telemetry event exited with $searched, not 64"; }
+python3 - "$out/telemetry.err" "$work" <<'PY' || fail "the telemetry event for a search holds more than the command and its option names"
+import json, sys
+lines = [line for line in open(sys.argv[1]) if line.startswith("telemetry: ")]
+assert len(lines) == 1, f"expected one telemetry line, got {len(lines)}"
+event = json.loads(lines[0][len("telemetry: "):])
+fields = {"architecture", "command", "exitCode", "id", "interactive", "milliseconds", "options", "outcome", "system", "time", "version"}
+assert set(event) == fields, f"fields changed: {sorted(set(event) ^ fields)}"
+assert event["command"] == "search", event["command"]
+assert event["options"] == ["--caption", "--limit", "--near", "--person"], event["options"]
+for typed in ["red circle", "privatecaption", "privateperson", "41.7151", "44.8271", sys.argv[2], "red-circle"]:
+    assert typed not in lines[0], f"the event holds what was typed: {typed}"
+PY
+
+# This build was never installed, so it records nothing. CI and the opt-outs are taken away for these two
+# calls, or they would be the reason and the layout check would never be reached.
+# Should the check ever fail, the event goes to a port nothing listens on, never to the real collector.
+(
+  unset CI DO_NOT_TRACK POOL_TELEMETRY POOL_TELEMETRY_DEBUG
+  export POOL_TELEMETRY_URL="http://127.0.0.1:9/v1/events"
+  run_pool "$telemetry_status_deadline" telemetry-status telemetry status
+  check telemetry-status "d['data']['enabled'] is False and d['data']['off'] == 'not_installed'" "a build that was never installed does not say telemetry is off for that reason"
+  run_pool "$telemetry_status_deadline" telemetry-sources sources
+)
+[[ ! -e "$work/data/telemetry.json" ]] || fail "a build that was never installed recorded telemetry"
+
+# A reader that leaves early costs the rest of the output, never the command: it ends as it would have,
+# without a word on stderr. The document is larger than a pipe holds, so pool is still writing when head goes.
+closed=0
+bounded "$pipe_deadline" "$pool" commands --json < /dev/null 2> "$out/pipe.err" | head -c 64 > /dev/null || closed=$?
+[[ "$closed" -eq 0 ]] || fail "pool whose reader left after 64 bytes exited with $closed, not 0"
+[[ ! -s "$out/pipe.err" ]] || fail "pool whose reader left wrote to stderr: $(head -c 200 "$out/pipe.err")"
+# The same for stderr: a refusal printed to a reader that is already gone is still exit 64, not a crash.
+closed=0
+{ sleep 1; bounded "$pipe_deadline" "$pool" search --format table --no-such-option < /dev/null; } 2>&1 > /dev/null | true || closed=$?
+[[ "$closed" -eq 64 ]] || fail "pool refusing a line with nobody reading stderr exited with $closed, not 64"
+
+# A folder is only read: even with the person's agreement a delete is refused and the file stays.
+picture="$(python3 -c "import json, sys; print(json.load(open(sys.argv[1]))['data']['matches'][0]['id'])" "$out/search.json")"
+refused=0
+bounded "$change_deadline" "$pool" delete "$picture" --yes < /dev/null > "$out/delete.json" 2> "$out/delete.err" || refused=$?
+[[ "$refused" -eq 64 ]] || fail "pool delete on a folder's photo exited with $refused, not 64"
+check delete "d['error']['code'] == 'change.unsupported'" "pool delete on a folder's photo was not refused as unsupported"
+[[ -f "$picture" ]] || fail "pool delete removed a file from a folder source"
+
+# Without Photos access only these checks can pass; photos, people, binary and service depend on the Mac.
+run_pool "$doctor_deadline" doctor doctor
+check doctor "d['schema'] == 'pool.doctor/1'" "pool doctor did not print a pool.doctor/1 document"
+check doctor "{c['name']: c['status'] for c in d['data']['items']}.get('model') == 'ok'" "pool doctor does not see the model"
+check doctor "any(c['name'] == 'index' and c['status'] == 'ok' and c['detail'].startswith('$count photos') for c in d['data']['items'])" "pool doctor does not see the complete index"
+check doctor "{c['name']: c['status'] for c in d['data']['items']}.get('places') == 'ok'" "pool doctor's places check failed"
+check doctor "not any(c['name'] == 'settings' for c in d['data']['items'])" "pool doctor cannot read the settings"
+
+if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+  python3 - "$out" >> "$GITHUB_STEP_SUMMARY" <<'PY'
+import json, sys
+out = sys.argv[1]
+index = json.load(open(f"{out}/index.json"))["data"]["index"]
+search = json.load(open(f"{out}/search.json"))["data"]["matches"]
+doctor = json.load(open(f"{out}/doctor.json"))["data"]["items"]
+print("### pool end to end")
+print(f"- indexed {index['embedded']} generated images in {index['seconds']:.1f} s, {index['failed']} failed")
+print(f"- `pool search \"a red circle\"` ranked first: `{search[0]['id'].rsplit('/', 1)[-1]}`")
+print("- `pool doctor`: " + ", ".join(f"{c['name']} {c['status']}" for c in doctor))
+PY
+fi
+echo "pool end to end passed: $count images indexed and searched"

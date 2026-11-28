@@ -1,0 +1,47 @@
+import Darwin
+internal import Foundation
+
+/// A file only its owner reads, replaced whole: what the keys, the change log and the usage counts are written with.
+enum PrivateFile {
+    static let partialSuffix = ".partial"
+
+    /// A folder can hand its own access rules down to what is made in it; a private file takes none.
+    static func keepPrivate(_ file: Int32) {
+        guard let none = acl_init(0) else { return }
+        acl_set_fd_np(file, none, ACL_TYPE_EXTENDED)
+        acl_free(UnsafeMutableRawPointer(none))
+    }
+
+    /// Writes `data` under a name nothing else has, private before it holds anything, then moves it into place whole.
+    static func replace(_ file: URL, with data: Data) throws(PoolError) {
+        let partial = "\(file.path).\(UUID().uuidString)\(partialSuffix)"
+        let descriptor = open(partial, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
+        guard descriptor >= 0 else { throw .io("Could not write \(partial): \(String(cString: strerror(errno))).") }
+        keepPrivate(descriptor)
+        let written = data.withUnsafeBytes { write(descriptor, $0.baseAddress, $0.count) }
+        let synced = fsync(descriptor)
+        close(descriptor)
+        guard written == data.count, synced == 0, rename(partial, file.path) == 0 else {
+            unlink(partial)
+            throw .io("Could not write \(file.path).")
+        }
+    }
+
+    /// Runs `body` holding a lock on `file`'s folder, made if it is not there. The folder itself is the
+    /// lock, so no lock file is left beside what it guards.
+    static func locked<Value>(beside file: URL, _ body: () throws(PoolError) -> Value) throws(PoolError) -> Value {
+        let folder = file.deletingLastPathComponent()
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        } catch {
+            throw .io("Could not write \(file.path): \(error.localizedDescription)")
+        }
+        let lock = open(folder.path, O_RDONLY | O_CLOEXEC)
+        guard lock >= 0, flock(lock, LOCK_EX) == 0 else {
+            if lock >= 0 { close(lock) }
+            throw .io("Could not lock \(folder.path): \(String(cString: strerror(errno))).")
+        }
+        defer { close(lock) }
+        return try body()
+    }
+}

@@ -1,0 +1,39 @@
+name: Bug
+description: A command that failed, hung, or returned something wrong.
+body:
+  - type: textarea
+    id: command
+    attributes:
+      label: Command
+      description: The command you ran. Replace coordinates, names and places you do not want public.
+      render: bash
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: What it printed
+      description: Paste what it printed. Add `--json` only if running the command again uploads nothing and costs nothing. Remove names, places and coordinates you do not want public.
+      render: json
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+      description: For a search, describe the photo you expected in words. Please do not attach your photos.
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: pool doctor --json
+      render: json
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: "`pool --version` and your macOS version"
+      placeholder: "0.1.0 on macOS 26.1"
+    validations:
+      required: true
