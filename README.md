@@ -83,6 +83,13 @@ npx skills add ram-company/pool-cli
 
 installs the skill for Claude Code, Codex, Cursor and other coding agents (it needs Node.js). It asks the installed `pool` for its guide, `pool skill`, so the agent always reads the one that matches your version.
 
+In Claude Code you can install it as a plugin instead:
+
+```text
+/plugin marketplace add ram-company/pool-cli
+/plugin install pool@pool
+```
+
 ```bash
 pool commands --summary
 ```
