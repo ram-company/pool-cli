@@ -116,7 +116,7 @@ LICENSE, NOTICE       Apache-2.0 for this folder only: LICENSE is the official t
 .docs/                What the README links to: benchmarks, models, places, albums, people, changes, descriptions, labels, settings
 .github/              This folder is the root of the `ram-company/pool-cli` repository: the README's header (dark and light,
                          2560 by 1280) and the link preview (1280 by 640) in `assets/`, and the issue forms
-skills/pool/          The skill installers fetch; it only sends the agent to `pool skill`, so it never goes stale
+skills/pool/          The skill installers and marketplaces fetch: a short overview that sends the agent to `pool skill` first, so the installed guide wins. Keep its commands to stable ones
 SECURITY.md, CONTRIBUTING.md  How to report a vulnerability, and that contributions come under Apache-2.0
 Tests/PoolCLICoreTests/ Swift Testing suites for the CLI's libraries; PoolKit and the platform package are tested where
                          they are built. No test touches Photos or downloads models
