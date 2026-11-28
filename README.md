@@ -72,6 +72,7 @@ pool search --category receipt --limit 20
 
 - **JSON when piped.** One document per command: `{schema, success, data, next}`. `--json` forces it in a terminal.
 - **Errors are specific.** Each has a stable code, a hint, and the commands that fix it in `next`. A wrong place, album or person name is an error, never an empty result, and so is a flag that could do nothing.
+- **Suggestions say when they need you.** A `next` entry marked `writes: true` changes something or needs you at the Mac, such as the Photos prompt or the background service, so an agent asks before running it.
 - **Ids chain.** `--format ids` prints one id a line: `pool sheet $(pool search "a dog" --limit 12 --format ids)`.
 - **Exit codes:** 0 ok, 1 error, 3 Photos access, 4 still indexing, 64 bad arguments, 130 cancelled.
 - **It never prompts** and never waits longer than a tool call. Slow work is opt-in. Before a delete or a hide macOS itself asks you, at the Mac.

@@ -739,10 +739,7 @@ struct AlbumsCommand: AsyncParsableCommand {
         try await runCommand(format: format) { () throws(PoolError) in
             let (store, _) = try makeStore()
             let collections = try fromIndex { () throws(IndexError) in try store.albums() }.filter { !$0.kind.isPerson }
-            let next = collections.first.map { first in
-                // `--album=Title`: a shared album someone else named "--json" must stay a value.
-                [Next("pool search --album=\(Argv.quoted(first.title)) --limit 20", why: "Lists those photos; add text to search inside them.")]
-            } ?? []
+            let next = Next.albumSearch(in: collections).map { [$0] } ?? []
             printList("pool.albums/1", collections, next: next, format: format, id: \.id) {
                 for collection in collections {
                     let count = String(collection.count).padding(toLength: 6, withPad: " ", startingAt: 0)

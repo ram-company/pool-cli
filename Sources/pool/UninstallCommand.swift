@@ -3,7 +3,7 @@ import Darwin
 import Foundation
 import PoolCLICore
 
-struct UninstallCommand: AsyncParsableCommand, Writes {
+struct UninstallCommand: AsyncParsableCommand, NeedsAgreement {
     static let configuration = CommandConfiguration(
         commandName: "uninstall",
         abstract: "Remove everything pool keeps on this Mac; without --yes it only lists what would go.",

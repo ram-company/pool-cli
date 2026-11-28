@@ -67,7 +67,21 @@ public enum CommandCatalog: Sendable {
         /// The photo filters, listed once: every command whose `filters` is true takes all of them.
         public var filters: [String]
         public var errors: [ErrorLine]
+        /// What an agent must not do with what pool prints.
+        public var rules: [String]
     }
+
+    /// Both commands documents carry these.
+    public static let rules = [
+        "A `next` entry with `writes: true` changes something (what pool keeps, the Mac's settings) or needs the person at the Mac, such as a macOS prompt only they can answer: ask the person before running it.",
+    ]
+
+    /// Measured on the built tool: `pool commands --summary | wc -c`, and the same without --summary.
+    public static let summarySize = "about 20 KB"
+    public static let fullSize = "about 270 KB"
+
+    /// `pool commands` as `pool --help` lists it.
+    public static let abstract = "For agents: `pool commands --summary --json` is every command, option and error code in \(summarySize); without --summary, \(fullSize)."
 
     /// The flag that is the person's agreement to an upload: a command that has it can upload.
     static let uploadFlag = "--accept-upload"
@@ -110,6 +124,6 @@ public enum CommandCatalog: Sendable {
         }
         var seen = Set<String>()
         let codes = errors.filter { seen.insert($0.code).inserted }.map { ErrorLine(code: $0.code, exitCode: $0.exitCode, retrySafe: $0.isRetrySafe) }
-        return Summary(commands: lines, filters: shared, errors: codes)
+        return Summary(commands: lines, filters: shared, errors: codes, rules: rules)
     }
 }

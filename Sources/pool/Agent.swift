@@ -170,17 +170,13 @@ struct DoctorCommand: AsyncParsableCommand {
 struct CommandsCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "commands",
-        abstract: "Every command, option and error code as JSON, for agents.",
+        abstract: CommandCatalog.abstract,
     )
 
     @OptionGroup var output: DocumentOptions
 
-    @Flag(help: "Every command on one line with its options, whether it writes or can upload, the shared filters once, and each error's exit code: \(CommandsCommand.summarySize) instead of \(CommandsCommand.fullSize).")
+    @Flag(help: "Every command on one line with its options, whether it writes or can upload, the shared filters once, and each error's exit code: \(CommandCatalog.summarySize) instead of \(CommandCatalog.fullSize).")
     var summary = false
-
-    /// Measured on the built tool: `pool commands --summary | wc -c`, and the same without --summary.
-    static let summarySize = "about 20 KB"
-    static let fullSize = "about 250 KB"
 
     struct ErrorInfo: Encodable {
         let code: String
@@ -214,8 +210,8 @@ struct CommandsCommand: ParsableCommand {
             ]))
             return
         }
-        struct Catalog: Encodable { let tool: JSONValue; let errors: [ErrorInfo] }
-        print(Output.envelope("pool.commands/1", Catalog(tool: command, errors: errors), next: [
+        struct Catalog: Encodable { let tool: JSONValue; let errors: [ErrorInfo]; let rules: [String] }
+        print(Output.envelope("pool.commands/1", Catalog(tool: command, errors: errors, rules: CommandCatalog.rules), next: [
             Next("pool skill", why: "How to use pool well: the flow, the filters, and what never to wait for."),
         ]))
     }

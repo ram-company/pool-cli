@@ -384,7 +384,9 @@ import Testing
         let envelope = try decode(Output.envelope(.people(.noTerminal)))
         #expect((envelope["error"] as? [String: Any])?["code"] as? String == "people.no_terminal")
         let next = try #require((envelope["next"] as? [[String: Any]])?.compactMap { $0["command"] as? String })
-        #expect(next == ["pool people groups --unnamed", "pool people sheet g1 --out faces.jpg", "pool people name g1 NAME"])
+        // The sheet goes to the temporary folder: a `faces.jpg` of the person's in the working folder stays.
+        let sheet = URL.temporaryDirectory.appending(path: "pool-faces.jpg").path
+        #expect(next == ["pool people groups --unnamed", "pool people sheet g1 --out \(sheet)", "pool people name g1 NAME"])
     }
 
     @Test func aRefusedLineCarriesWhatWasMeantAndPointsAtTheCommandsOwnHelp() throws {

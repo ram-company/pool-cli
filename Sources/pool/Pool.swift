@@ -42,20 +42,26 @@ struct Pool: AsyncParsableCommand {
     }
 
     /// The commands that change what pool keeps, as `pool models use`.
-    static let writing: Set<String> = {
+    static let writing = commands { $0 is any Writes.Type }
+
+    /// The commands that change something as a `next` prints them: one that waits for `--yes` only previews, since no `next` carries it.
+    static let writingWhenSuggested = commands { $0 is any Writes.Type && !($0 is any NeedsAgreement.Type) }
+
+    private static func commands(where matches: (any ParsableCommand.Type) -> Bool) -> Set<String> {
         var found = Set<String>()
         func walk(_ command: any ParsableCommand.Type, path: [String]) {
-            if command is any Writes.Type { found.insert(path.joined(separator: " ")) }
+            if matches(command) { found.insert(path.joined(separator: " ")) }
             for child in command.configuration.subcommands { walk(child, path: path + [child._commandName]) }
         }
         walk(Pool.self, path: ["pool"])
         return found
-    }()
+    }
 
     static func main() async {
         // A reader that leaves (`pool search … | head`) costs the rest of the output, never the command:
         // writes fail quietly and the exit code stays the command's own. The relaunched copy inherits this.
         signal(SIGPIPE, SIG_IGN)
+        Output.encoder.userInfo[Next.writingKey] = writingWhenSuggested
         Responsibility.disclaimIfNeeded()
         _ = RunRecord.started
         var parsed: (any ParsableCommand.Type)?
@@ -102,6 +108,9 @@ struct Pool: AsyncParsableCommand {
 
 /// A command that changes what pool keeps: the index, settings, keys, people, models or the service.
 protocol Writes { }
+
+/// A command that changes nothing without `--yes`, the person's agreement (`Argv.agreements`), and only says what it would do.
+protocol NeedsAgreement: Writes { }
 
 // MARK: - Shared options
 

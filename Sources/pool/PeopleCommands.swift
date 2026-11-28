@@ -60,24 +60,26 @@ struct PeopleCommand: AsyncParsableCommand {
             try await runCommand(format: format) { [unnamed, minFaces, limit, offset] () throws(PoolError) in
                 guard (1...10_000).contains(limit) else { throw .query(.limitOutOfRange(limit)) }
                 guard offset >= 0 else { throw .query(.invalidArgument("--offset cannot be negative.")) }
-                let all = try desk().groups(unnamed: unnamed, minimumFaces: minFaces)
+                let (all, everyGroup) = try desk().groupListing(unnamed: unnamed, minimumFaces: minFaces)
                 let page = Array(all.dropFirst(offset).prefix(limit))
                 // A read only: naming needs the person's answer, so it is told in words, never offered as a command to run.
                 var next = [Next]()
                 if let first = page.first(where: { $0.person == nil && !$0.ignored }) {
-                    next.append(Next("pool people sheet \(first.id) --out faces.jpg", why: "Its best faces in one picture: show it to the person and ask who it is. Naming it then is `pool people name \(first.id) \"<name>\"`."))
+                    next.append(Next("pool people sheet \(first.id) --out \(Next.sheetFile("pool-faces.jpg"))", why: "Its best faces in one picture: show it to the person and ask who it is. Naming it then is `pool people name \(first.id) \"<name>\"`."))
                 }
                 if offset + page.count < all.count {
                     next.append(Next(Argv.rerun(setting: "--offset", to: "\(offset + page.count)"), why: "The next page of \(all.count) groups."))
                 }
-                printList("pool.people.groups/1", page, totalCount: all.count, next: next, format: format, id: \.id) {
+                struct Whole: Encodable { let allGroups: Int }
+                printList("pool.people.groups/1", page, totalCount: all.count, extra: Whole(allGroups: everyGroup), next: next, format: format, id: \.id) {
                     for group in page {
                         let who = group.person.map { Output.terminalSafe($0) + (group.suggested ? " (from Photos)" : "") }
                             ?? group.looksLike.map { "looks like \(Output.terminalSafe($0.name)) (\(String(format: "%.2f", $0.similarity)))" }
                             ?? (group.ignored ? "ignored" : "")
                         print("\(group.id.padding(toLength: 8, withPad: " ", startingAt: 0))\(String(group.faces).padding(toLength: 7, withPad: " ", startingAt: 0))\(String(group.photos).padding(toLength: 7, withPad: " ", startingAt: 0))\(who)")
                     }
-                    printError("\(page.count) of \(all.count) groups (id, faces, photos, who)\n")
+                    let whole = all.count == everyGroup ? "" : " these filters leave, of \(everyGroup) in all"
+                    printError("\(page.count) of \(all.count) groups\(whole) (id, faces, photos, who)\n")
                 }
             }
         }

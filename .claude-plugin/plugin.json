@@ -1,6 +1,6 @@
 {
   "name": "pool",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Search the photo library on this Mac by what photos show, when and where they were taken, with the pool CLI. Runs on the Mac; nothing is uploaded without your agreement.",
   "author": { "name": "Random Access Memories Co.", "email": "hey@pool.day" },
   "homepage": "https://pool.day/cli",

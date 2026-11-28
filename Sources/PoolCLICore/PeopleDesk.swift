@@ -192,26 +192,34 @@ public struct PeopleDesk: Sendable {
 
     /// Groups of faces, largest first. `unnamed` leaves out groups that have a person or are ignored.
     public func groups(unnamed: Bool = false, minimumFaces: Int = 1) throws(PoolError) -> [GroupRow] {
-        try rows(unnamed: unnamed, minimumFaces: minimumFaces).map(\.group)
+        try groupListing(unnamed: unnamed, minimumFaces: minimumFaces).groups
+    }
+
+    /// The groups `groups` lists, and `all`: every group before `unnamed` and `minimumFaces`, which is
+    /// what `pool status` counts as `faces.groups`.
+    public func groupListing(unnamed: Bool = false, minimumFaces: Int = 1) throws(PoolError) -> (groups: [GroupRow], all: Int) {
+        let listed = try rows(unnamed: unnamed, minimumFaces: minimumFaces)
+        return (listed.rows.map(\.group), listed.all)
     }
 
     /// The unnamed groups as `groups` lists them, each with what a surface that shows one hands
     /// back with the answer. Rows and snapshots come from one reading of the index and the record.
     public func reviewable(minimumFaces: Int = 1) throws(PoolError) -> [(group: GroupRow, seen: Seen)] {
-        try rows(unnamed: true, minimumFaces: minimumFaces)
+        try rows(unnamed: true, minimumFaces: minimumFaces).rows
     }
 
-    private func rows(unnamed: Bool, minimumFaces: Int) throws(PoolError) -> [(group: GroupRow, seen: Seen)] {
+    private func rows(unnamed: Bool, minimumFaces: Int) throws(PoolError) -> (rows: [(group: GroupRow, seen: Seen)], all: Int) {
         let record = try people.load()
         let current = try People.current(store: store, record: record)
         try requireFaces(current)
         let likeness = try current.likenesses(store: store, record: record)
-        return current.groups.filter { $0.faces.count >= minimumFaces && (!unnamed || ($0.person == nil && !$0.ignored && !$0.mixed)) }.map { group in
+        let rows = current.groups.filter { $0.faces.count >= minimumFaces && (!unnamed || ($0.person == nil && !$0.ignored && !$0.mixed)) }.map { group in
             let row = GroupRow(
                 id: "g\(group.id)", faces: group.faces.count, photos: group.photoCount, person: nameOf(group.person, in: current),
                 personID: group.person, suggested: group.suggested, ignored: group.ignored, looksLike: likeness[group.id])
-            return (row, Seen(group: row.id, faces: anchors(of: group, in: current), revision: record.revision))
+            return (group: row, seen: Seen(group: row.id, faces: anchors(of: group, in: current), revision: record.revision))
         }
+        return (rows, current.groups.count)
     }
 
     // MARK: Sheets
@@ -353,7 +361,7 @@ public struct PeopleDesk: Sendable {
         let merged = (id: now?.id ?? id, name: now?.name ?? name)
         return Outcome(decisions: applied.map(\.decision.id), person: merged.id, message: "\(targets.joined(separator: ", ")) merged into \(merged.name)\(counts).", next: [
             // By id after `--`: a name from Photos could read like an option or a group.
-            Next("pool people sheet --out faces.jpg -- \(Argv.quoted(merged.id))", why: "The best faces of \(merged.name), to check the merge."),
+            Next("pool people sheet --out \(Next.sheetFile("pool-faces.jpg")) -- \(Argv.quoted(merged.id))", why: "The best faces of \(merged.name), to check the merge."),
             Next("pool people undo", why: "Takes the last merge back\(changes.count > 1 ? "; run it \(changes.count) times for all of them" : "")."),
         ])
     }
@@ -453,7 +461,7 @@ public struct PeopleDesk: Sendable {
             // An ignore may hold for several groups once a model split the one it was said about: it goes once.
             try people.apply(Set(ignores).sorted().map { .undo($0) }, expecting: revision)
         }
-        return Outcome(message: "\(target) is back among the groups.", next: [Next("pool people sheet \(target) --out faces.jpg", why: "Its best faces, to see who it is.")])
+        return Outcome(message: "\(target) is back among the groups.", next: [Next("pool people sheet \(target) --out \(Next.sheetFile("pool-faces.jpg"))", why: "Its best faces, to see who it is.")])
     }
 
     /// Takes the latest decision that still holds back.

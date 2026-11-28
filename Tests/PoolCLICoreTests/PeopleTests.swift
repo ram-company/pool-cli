@@ -177,6 +177,10 @@ import Testing
         #expect(outcome.next.first?.command == "pool search --person=Anna --limit 20")
         #expect(try world.desk.list().map { [$0.name, "\($0.photos)", $0.origin] } == [["Anna", "12", "pool"]])
         #expect(try world.desk.groups(unnamed: true).map(\.faces) == [10, 8])
+        // `--unnamed` counts fewer groups than `pool status`, which counts every stored group: the listing says both.
+        let listing = try world.desk.groupListing(unnamed: true)
+        #expect(listing.groups.count == 2 && listing.all == 3)
+        #expect(try listing.all == world.store.faceProgress().groups)
 
         var query = PhotoQuery()
         query.people = ["anna"]

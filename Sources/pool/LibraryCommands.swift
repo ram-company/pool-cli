@@ -41,7 +41,7 @@ func runChange(_ action: LibraryDesk.Action, photos ids: [String] = [], _ change
         var next = [Next]()
         if !report.applied, case .delete = action {
             let shown = ids.prefix(48).map(Argv.quoted).joined(separator: " ")
-            next.append(Next("pool sheet \(shown) --out to-delete.jpg", why: "Writes \(ids.count > 48 ? "the first 48" : "them") to one picture to show the person; deleting is this command with --yes, their decision."))
+            next.append(Next("pool sheet \(shown) --out \(Next.sheetFile("pool-to-delete.jpg"))", why: "Writes \(ids.count > 48 ? "the first 48" : "them") to one picture to show the person; deleting is this command with --yes, their decision."))
         }
         guard format == .table else { return print(Output.envelope("pool.change/1", report, next: next)) }
         print(Output.terminalSafe(report.message))
@@ -89,7 +89,7 @@ struct ChangesCommand: AsyncParsableCommand {
     }
 }
 
-struct DeleteCommand: AsyncParsableCommand, Writes {
+struct DeleteCommand: AsyncParsableCommand, NeedsAgreement {
     static let configuration = CommandConfiguration(
         commandName: "delete",
         abstract: "Delete photos from the library; without --yes it only says what it would delete.",
@@ -121,7 +121,7 @@ struct UnfavoriteCommand: AsyncParsableCommand, Writes {
     func run() async throws { try await runChange(.unfavorite, photos: ids, change) }
 }
 
-struct HideCommand: AsyncParsableCommand, Writes {
+struct HideCommand: AsyncParsableCommand, NeedsAgreement {
     static let configuration = CommandConfiguration(
         commandName: "hide",
         abstract: "Hide photos in Photos' Hidden album; without --yes it only says what it would hide.",
@@ -156,7 +156,7 @@ extension AlbumsCommand {
         func run() async throws { try await runChange(.renameAlbum(album, title: title), change) }
     }
 
-    struct Delete: AsyncParsableCommand, Writes {
+    struct Delete: AsyncParsableCommand, NeedsAgreement {
         static let configuration = CommandConfiguration(
             abstract: "Delete an album, never its photos; without --yes it only says what it would delete.",
             discussion: "The photos stay in the library. --yes is the person's agreement, and macOS then asks them once more at the Mac. The result prints the command that makes an album of that title again from the photos it held; it is a new album with a new id.",

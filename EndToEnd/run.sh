@@ -167,6 +167,10 @@ check doctor "{c['name']: c['status'] for c in d['data']['items']}.get('model') 
 check doctor "any(c['name'] == 'index' and c['status'] == 'ok' and c['detail'].startswith('$count photos') for c in d['data']['items'])" "pool doctor does not see the complete index"
 check doctor "{c['name']: c['status'] for c in d['data']['items']}.get('places') == 'ok'" "pool doctor's places check failed"
 check doctor "not any(c['name'] == 'settings' for c in d['data']['items'])" "pool doctor cannot read the settings"
+# A fix that writes or needs the person says so: an agent follows next. With nobody named, doctor's people check
+# suggests `pool index --people` or Full Disk Access, whichever this Mac's grants call for, and either is marked.
+check doctor "any(c['name'] == 'people' and c.get('next', {}).get('writes') is True and c['next'] in d.get('next', []) for c in d['data']['items'])" "pool doctor's people fix is missing, not marked, or not in its next"
+check doctor "all(n.get('writes') is True for n in d.get('next', []) + [c['next'] for c in d['data']['items'] if 'next' in c] if n['command'].split()[:2] in (['pool', 'index'], ['pool', 'service'], ['pool', 'permissions']) or n['command'].split()[0] != 'pool')" "pool doctor suggests a command that writes or needs the person without marking it"
 
 if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
   python3 - "$out" >> "$GITHUB_STEP_SUMMARY" <<'PY'

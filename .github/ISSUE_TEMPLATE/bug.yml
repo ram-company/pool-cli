@@ -34,6 +34,6 @@ body:
     attributes:
       label: Version
       description: "`pool --version` and your macOS version"
-      placeholder: "0.1.0 on macOS 26.1"
+      placeholder: "0.1.1 on macOS 26.1"
     validations:
       required: true

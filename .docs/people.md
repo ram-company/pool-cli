@@ -33,7 +33,7 @@ A group is `g` and its number, a face `f` and its number, and a person their nam
 |---|---|
 | `pool index --people [filters]` | Reads the faces in photos it has not read yet, then groups them. Screenshots are left out unless `--screenshot` asks for them. Safe to stop and run again. |
 | `pool people` | Everyone with a name, named here or in Photos, with how many photos each is in. |
-| `pool people groups [--unnamed] [--min-faces N]` | Groups of faces, largest first, with who each is or looks like. |
+| `pool people groups [--unnamed] [--min-faces N]` | Groups of faces, largest first, with who each is or looks like. `totalCount` counts the groups the filters leave, `allGroups` every group, as `pool status` counts them. |
 | `pool people sheet <group or person…> --out FILE` | The best faces of each on one labelled sheet, with each face's id. |
 | `pool people name <group> "Name" [--merge]` | Says who a group is. A name someone already has is refused unless `--merge`. |
 | `pool people merge <group or person…> --into <person>` | Says these are the same person as someone with a name. |

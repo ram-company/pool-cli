@@ -95,6 +95,19 @@ import Testing
         #expect(json["writes"] == nil && json["filters"] as? Bool == true)
     }
 
+    @Test func theDocumentTellsAnAgentNotToRunAMarkedNextUnasked() throws {
+        let summary = CommandCatalog.summary(of: try tool(), writing: [])
+        #expect(summary.rules == CommandCatalog.rules)
+        #expect(CommandCatalog.rules.contains { $0.contains("`writes: true`") && $0.contains("ask the person") })
+    }
+
+    @Test func theHelpSendsAgentsToTheSummaryFirst() throws {
+        // `pool --help` lists this abstract: the full document is more than ten times the summary.
+        let abstract = CommandCatalog.abstract
+        let summary = try #require(abstract.range(of: "--summary")), full = try #require(abstract.range(of: CommandCatalog.fullSize))
+        #expect(summary.lowerBound < full.lowerBound && abstract.contains(CommandCatalog.summarySize))
+    }
+
     @Test func everyErrorCodeComesWithItsExitCodeAndWhetherARetryIsSafe() throws {
         let summary = CommandCatalog.summary(of: try tool(), writing: [])
         #expect(summary.errors.count == PoolError.catalog.count)
@@ -142,5 +155,46 @@ import Testing
         #expect(item["person"] == nil)
         let likeness = try #require(item["looksLike"] as? [String: Any])
         #expect(likeness["person"] as? [String: String] == ["id": "p1", "name": "Anna"] && likeness["similarity"] as? Double == 0.5)
+    }
+}
+
+@Suite(.hermetic) struct NextTests {
+    /// The commands that write, as the executable hands them to the encoder from its `Writes` commands.
+    private let writing: Set<String> = ["pool service install", "pool permissions request", "pool places install", "pool people name"]
+
+    private func marks(_ next: [Next]) throws -> [Bool?] {
+        let data = try Output.encoder(writing: writing).encode(next)
+        let entries = try #require(try JSONSerialization.jsonObject(with: data) as? [[String: Any]])
+        return entries.map { $0["writes"] as? Bool }
+    }
+
+    @Test func aNextThatChangesSomethingOrNeedsThePersonAtTheMacSaysSo() throws {
+        let next = [
+            Next("pool service install", why: "Keeps the index current in the background."),
+            Next("pool permissions request", why: "Shows the Photos prompt."),
+            Next(#"open "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles""#, why: "Opens Full Disk Access."),
+            Next("pool people name g1 NAME", why: "Names the group."),
+            Next("pool status", why: "Shows indexing progress."),
+            Next("pool search --album=install --limit 20", why: "Lists those photos."),
+            Next("pool people groups --unnamed", why: "The groups nobody has named."),
+            Next("pool service install --help", why: "The options it takes."),
+            Next("pool people name g12 \(Argv.quoted("Alex --help Team")) --merge", why: "Says these faces are that person too."),
+            Next("pool people name g12 \(Argv.quoted("Alex --help"))", why: "Names the group."),
+        ]
+        #expect(try marks(next) == [true, true, true, true, nil, nil, nil, nil, true, true])
+    }
+
+    @Test func anErrorWhoseFixNeedsThePersonMarksIt() throws {
+        #expect(try marks(PoolError.access(.notDetermined).next) == [true])
+        #expect(try marks(PoolError.access(.denied).next) == [true])
+        #expect(try marks(PoolError.places(.notInstalled).next) == [true])
+    }
+
+    @Test func anAlbumSearchIsOfferedForAnAlbumThatHoldsPhotos() {
+        let empty = PhotoStore.AlbumSummary(source: "a", id: "1", title: "Empty", kind: .album, count: 0)
+        let trip = PhotoStore.AlbumSummary(source: "a", id: "2", title: "Trip 2026", kind: .album, count: 4)
+        #expect(Next.albumSearch(in: [empty, trip])?.command == "pool search --album=\(Argv.quoted("Trip 2026")) --limit 20")
+        #expect(Next.albumSearch(in: [empty]) == nil)
+        #expect(Next.albumSearch(in: []) == nil)
     }
 }

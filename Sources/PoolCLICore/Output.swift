@@ -1,15 +1,20 @@
 public import Foundation
 
-/// Versioned JSON envelopes; a schema changes only with a new version.
+/// Versioned JSON envelopes; a schema changes only with a new version, except for an added field a reader may ignore.
 public enum Output: Sendable {
-    public static let encoder: JSONEncoder = {
+    /// Every document's encoder. The executable gives it the commands that write (`Next.writingKey`) before it prints anything.
+    public static let encoder = encoder(writing: [])
+
+    /// - Parameter writing: the commands that change something, as `pool models use`; a `next` that runs one is marked.
+    public static func encoder(writing: Set<String>) -> JSONEncoder {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         encoder.dateEncodingStrategy = .iso8601
         // A score that is not a number must not cost the whole document.
         encoder.nonConformingFloatEncodingStrategy = .convertToString(positiveInfinity: "Infinity", negativeInfinity: "-Infinity", nan: "NaN")
+        encoder.userInfo[Next.writingKey] = writing
         return encoder
-    }()
+    }
 
     struct Success<Data: Encodable>: Encodable {
         let schema: String
@@ -92,6 +97,8 @@ public enum Output: Sendable {
 }
 
 /// A command that usually comes next, and when to run it.
+/// Encoded with `writes: true` when running it changes something or needs the person at the Mac,
+/// worked out from the commands the encoder was given, so every `next` is marked the same way.
 public struct Next: Sendable, Hashable, Codable {
     public var command: String
     public var why: String
@@ -99,6 +106,50 @@ public struct Next: Sendable, Hashable, Codable {
     public init(_ command: String, why: String) {
         self.command = command
         self.why = why
+    }
+
+    /// The encoder's `Set<String>` of the commands that write, as the commands document lists them.
+    public static let writingKey = CodingUserInfoKey(rawValue: "pool.writing")!
+
+    /// True for a command that writes, and for any command that is not pool's, such as opening System Settings for the person.
+    /// A command's `--help` (`Usage.Reading.help`) only prints text.
+    public static func writes(_ command: String, writing: Set<String>) -> Bool {
+        let words = command.split(separator: " ")
+        guard words.first == "pool" else { return true }
+        // Last and bare: a value that holds `--help` is quoted (`Argv.quoted`), so its words carry the quotes.
+        guard words.last != "--help" else { return false }
+        var path = "pool"
+        for word in words.dropFirst() {
+            guard !word.hasPrefix("-") else { break }
+            path += " \(word)"
+            if writing.contains(path) { return true }
+        }
+        return false
+    }
+
+    /// Where a suggested sheet is written: the temporary folder, so following a suggestion never replaces a file of the person's.
+    public static func sheetFile(_ name: String) -> String {
+        Argv.quoted(URL.temporaryDirectory.appending(path: name).path)
+    }
+
+    /// A search of the first album that holds photos; an empty one would return nothing.
+    public static func albumSearch(in albums: [AlbumSummary]) -> Next? {
+        albums.first { $0.count > 0 }.map { album in
+            // `--album=Title`: a shared album someone else named "--json" must stay a value.
+            Next("pool search --album=\(Argv.quoted(album.title)) --limit 20", why: "Lists those photos; add text to search inside them.")
+        }
+    }
+
+    private enum EncodingKey: String, CodingKey { case command, why, writes }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: EncodingKey.self)
+        try container.encode(command, forKey: .command)
+        try container.encode(why, forKey: .why)
+        // Left out rather than false, as on the commands document.
+        if let writing = encoder.userInfo[Self.writingKey] as? Set<String>, Self.writes(command, writing: writing) {
+            try container.encode(true, forKey: .writes)
+        }
     }
 }
 

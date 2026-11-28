@@ -482,7 +482,7 @@ public enum PoolError: Error, Sendable, Hashable {
         case .people(.noTerminal):
             [
                 PeopleDesk.unnamedGroups,
-                Next("pool people sheet g1 --out faces.jpg", why: "Writes a group's best faces to one picture to show the person."),
+                Next("pool people sheet g1 --out \(Next.sheetFile("pool-faces.jpg"))", why: "Writes a group's best faces to one picture to show the person."),
                 Next("pool people name g1 NAME", why: "Names the group once the person says who it is."),
             ]
         case .people(.nothingToUndo), .people(.unknownFace):
