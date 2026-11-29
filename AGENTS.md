@@ -113,9 +113,11 @@ LICENSE, NOTICE       Apache-2.0 for this folder only: LICENSE is the official t
                          `pool-cli`; PoolKit and `sdk/spi` ship as binaries under their own terms, POOLKIT-TERMS.md, which
                          a release carries and the binary package ships as its LICENSE.md. THIRD_PARTY_NOTICES.md is
                          generated in its marked blocks, never edited by hand
-.docs/                What the README links to: benchmarks, models, places, albums, people, changes, descriptions, labels, settings
+.docs/                What the README links to: installation (the page an agent follows to set pool up), benchmarks, models,
+                         places, albums, people, changes, descriptions, labels, settings, telemetry
 .github/              This folder is the root of the `ram-company/pool-cli` repository: the README's header (dark and light,
-                         2560 by 1280) and the link preview (1280 by 640) in `assets/`, and the issue forms
+                         2560 by 1280), the link preview (1280 by 640) and the README's static chips (`chips/`, no badge
+                         service) in `assets/`, and the issue forms
 skills/pool/          The skill installers and marketplaces fetch: a short overview that sends the agent to `pool skill` first, so the installed guide wins. Keep its commands to stable ones
 SECURITY.md, CONTRIBUTING.md  How to report a vulnerability, and that contributions come under Apache-2.0
 Tests/PoolCLICoreTests/ Swift Testing suites for the CLI's libraries; PoolKit and the platform package are tested where
