@@ -173,7 +173,7 @@ import Testing
             Next("pool service install", why: "Keeps the index current in the background."),
             Next("pool permissions request", why: "Shows the Photos prompt."),
             Next(#"open "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles""#, why: "Opens Full Disk Access."),
-            Next("pool people name g1 NAME", why: "Names the group."),
+            Next("pool people name g12 \(Argv.quoted("Anna"))", why: "Names the group."),
             Next("pool status", why: "Shows indexing progress."),
             Next("pool search --album=install --limit 20", why: "Lists those photos."),
             Next("pool people groups --unnamed", why: "The groups nobody has named."),

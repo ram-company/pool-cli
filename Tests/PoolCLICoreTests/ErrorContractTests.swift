@@ -26,6 +26,7 @@ import Testing
             "places.not_installed": (1, false), "places.download_failed": (1, true), "config.invalid": (64, false), "uninstall.incomplete": (1, true), "cancelled": (130, true),
             "change.unsupported": (64, false), "change.refused": (1, false), "change.ambiguous_album": (64, false),
             "change.declined": (1, false), "change.unanswered": (1, false), "change.pending": (1, false), "change.failed": (1, false),
+            "source.not_answering": (1, false),
         ]
         #expect(Set(PoolError.catalog.map(\.code)).count == PoolError.catalog.count)
         #expect(Set(PoolError.catalog.map(\.code)) == Set(expected.keys))
@@ -45,12 +46,13 @@ import Testing
         // A case a switch leaves out does not compile; a label missing from its list or from the rows fails.
         let sourceLabels = [
             "source.access.notDetermined", "source.access.denied", "source.access.restricted", "source.access.limited",
-            "source.unreadable", "source.unknownSource",
+            "source.unreadable", "source.notAnswering", "source.unknownSource",
         ]
         func label(_ error: SourceError) -> String {
             switch error {
             case .access(let failure): "source.access.\(failure)"
             case .unreadable: "source.unreadable"
+            case .notAnswering: "source.notAnswering"
             case .unknownSource: "source.unknownSource"
             }
         }
@@ -156,6 +158,9 @@ import Testing
             row(.access(.limited), was: .access(.limited), "access.limited", 3, hint: allow),
             row(SourceError.unreadable("/tmp/a.txt is not a folder"), was: .io("/tmp/a.txt is not a folder"), "io", 1),
             row(.unknownSource("cloud:x"), was: .io("Unknown source cloud:x"), "io", 1),
+            row(
+                .notAnswering(path: "/Users/me/Documents/Areas"), was: .notAnswering("/Users/me/Documents/Areas"), "source.not_answering", 1,
+                hint: "Ask the person at the Mac to answer the question macOS shows about this folder (a disk that is asleep or a network share answers on its own), then run the command again."),
             row(.nameTaken("Anna"), was: .people(.nameTaken("Anna")), "people.name_taken", 64, hint: "Add --merge to say these faces are Anna too, or pick another name."),
             row(
                 .nameInUse("Bob Ray", renaming: "Ann's"),
@@ -386,7 +391,38 @@ import Testing
         let next = try #require((envelope["next"] as? [[String: Any]])?.compactMap { $0["command"] as? String })
         // The sheet goes to the temporary folder: a `faces.jpg` of the person's in the working folder stays.
         let sheet = URL.temporaryDirectory.appending(path: "pool-faces.jpg").path
-        #expect(next == ["pool people groups --unnamed", "pool people sheet g1 --out \(sheet)", "pool people name g1 NAME"])
+        // No placeholder to fill in: naming waits on the person, so the last step is how to do it.
+        #expect(next == ["pool people groups --unnamed", "pool people sheet g1 --out \(sheet)", "pool people name --help"])
+    }
+
+    @Test func aFolderThatDoesNotAnswerSaysMacOSMayBeAskingAtTheMac() throws {
+        let envelope = try decode(Output.envelope(.notAnswering("/Users/me/Documents/Areas")))
+        let error = try #require(envelope["error"] as? [String: Any])
+        #expect(error["code"] as? String == "source.not_answering")
+        #expect(error["message"] as? String == "The folder /Users/me/Documents/Areas did not open within 10 s: most likely macOS is asking at the Mac whether pool may read it, and nobody has answered.")
+    }
+
+    @Test func aPassSaysWhichFolderItLeftAsItWasAndWhatThePersonCanDo() throws {
+        var summary = IndexSummary(
+            sync: [:], embedded: 0, failed: 0, unavailable: 0, fromLocal: 0, fromRemote: 0, encoders: 0, seconds: 0, embeddingSeconds: 0,
+            progress: IndexProgress(total: 0, embedded: 0, failed: 0, located: 0),
+        )
+        #expect(summary.problems.isEmpty && summary.problemNext(retry: "pool index").isEmpty)
+        summary.notAnswering = ["folder:/Users/me/Documents/Areas"]
+        let problem = try #require(summary.problems.first)
+        #expect(summary.problems.count == 1)
+        #expect(problem.source == "folder:/Users/me/Documents/Areas")
+        #expect(problem.code == "source.not_answering")
+        #expect(problem.message == PoolError.notAnswering("/Users/me/Documents/Areas").message)
+        #expect(problem.hint == PoolError.notAnswering("/Users/me/Documents/Areas").hint)
+        #expect(summary.problemNext(retry: "pool index --read-text").map(\.command) == ["pool index --read-text", "pool sources remove folder:/Users/me/Documents/Areas"])
+        // Run without the agreement, a remote describer's job would be refused: the pass alone, as it was set up, is what runs.
+        let pass: [String: Bool] = ["--no-icloud": false, "--model": true, "--folder": true, "--json": false]
+        let typed = ["index", "--no-icloud", "--describe", "--describer", "gemini", "--screenshot", "--model=metaclip2-b16", "--folder", "~/My Photos", "--accept-upload", "--json"]
+        #expect(Argv.rerun(keeping: pass, in: typed) == "pool index --no-icloud --model=metaclip2-b16 --folder '~/My Photos' --json")
+        let data = try Output.encoder(writing: ["pool index", "pool sources remove"]).encode(summary.problemNext(retry: "pool index --read-text"))
+        let marks = try #require(try JSONSerialization.jsonObject(with: data) as? [[String: Any]]).map { $0["writes"] as? Bool }
+        #expect(marks == [true, true])
     }
 
     @Test func aRefusedLineCarriesWhatWasMeantAndPointsAtTheCommandsOwnHelp() throws {

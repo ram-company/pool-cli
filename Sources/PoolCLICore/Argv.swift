@@ -43,6 +43,22 @@ public enum Argv: Sendable {
         return (["pool"] + words + rest).map(quoted).joined(separator: " ")
     }
 
+    /// The command with only the options in `options` (true for one that takes a value), as typed.
+    public static func rerun(keeping options: [String: Bool], in arguments: [String] = typed) -> String {
+        let (words, _) = Self.options(in: arguments)
+        var kept = Array(words.prefix { !$0.hasPrefix("-") })
+        var index = kept.count
+        while index < words.count {
+            let word = words[index]
+            let name = String(word.split(separator: "=", maxSplits: 1).first ?? "")
+            let takesValue = options[name]
+            let valueFollows = takesValue == true && !word.contains("=")
+            if takesValue != nil { kept += [word] + (valueFollows ? words[(index + 1)..<min(words.count, index + 2)] : []) }
+            index += valueFollows ? 2 : 1
+        }
+        return (["pool"] + kept).map(quoted).joined(separator: " ")
+    }
+
     /// The words options live among, without agreements, and the `--` with everything after it:
     /// past the terminator every word is search text, so an option added there would be one too.
     private static func options(in arguments: [String]) -> (words: [String], rest: [String]) {

@@ -105,7 +105,7 @@ Write the text as a short caption of what you want to see; several wordings in o
 - **Suggestions say when they need you.** A `next` entry marked `writes: true` changes something or needs you at the Mac, such as the Photos prompt or the background service, so an agent asks before running it.
 - **Ids chain.** `--format ids` prints one id a line: `pool sheet $(pool search "a dog" --limit 12 --format ids)`.
 - **Exit codes:** 0 ok, 1 error, 3 Photos access, 4 still indexing, 64 bad arguments, 130 cancelled.
-- **It never prompts** and never waits longer than a tool call. Slow work is opt-in. Before a delete or a hide macOS itself asks you, at the Mac.
+- **It never prompts** and never waits longer than a tool call. Slow work is opt-in. Before a delete or a hide macOS itself asks you, at the Mac. A folder source in Documents, Desktop or Downloads can make macOS ask whether pool may read it: a folder that does not open within 10 seconds is skipped with `source.not_answering`, its photos stay as they were, and the rest of the pass goes on.
 - **Nothing is uploaded** without your agreement: `--accept-upload` on the command, or, for a remote model, on its install, which saves the agreement for that provider's host. No suggested command ever adds that flag.
 - **`pool commands --summary`** lists every command with its options, whether it writes or can upload, and every error code with its exit code, in about 20 KB.
 

@@ -23,7 +23,7 @@ description: Find photos and videos in the photo library on this Mac by what the
 
 1. `pool doctor --json`. Each failed check carries the fix in `next` when a command fixes it; a fix marked `writes: true` is the person's to agree to. When none does (Photos access a management profile blocks, an index a newer pool wrote), the check's `detail` says what to do.
 2. The index fills in the background once the person agrees to `pool service install`. Never wait for it: search with `--partial` and say the results are partial.
-3. `pool sources` lists what the index reads. `pool sources add <folder>` adds a folder of images and videos beside the Photos library; the next `pool index` reads it.
+3. `pool sources` lists what the index reads. `pool sources add <folder>` adds a folder of images and videos beside the Photos library; the next `pool index` reads it. A folder in Documents, Desktop or Downloads may make macOS ask the person at the Mac whether pool may read it. A folder that does not open within 10 seconds is `source.not_answering`: `pool sources add` refuses it, and `pool index` goes on without it, leaves its photos as they were and lists it under `data.problems`. Ask the person to answer the question on the Mac's screen, then run the command again; removing the folder (`pool sources remove`) is their decision.
 
 ## Find
 

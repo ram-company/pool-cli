@@ -780,7 +780,11 @@ struct SourcesCommand: AsyncParsableCommand {
     struct Add: AsyncParsableCommand, Writes {
         static let configuration = CommandConfiguration(
             abstract: "Add a folder of images and videos as a source; the next `pool index` reads it.",
-            discussion: "The Photos library is a source from the first `pool index` on. `pool index --folder <dir>` adds a folder and indexes in one go.",
+            discussion: """
+                The Photos library is a source from the first `pool index` on. `pool index --folder <dir>` adds a folder and indexes in one go. \
+                A folder in Documents, Desktop or Downloads may bring up macOS's question whether pool may read it: a folder that does not \
+                open within \(FolderSource.answerLimit.components.seconds) s is refused with source.not_answering and not added.
+                """,
         )
 
         @Argument(help: ArgumentHelp("The folder.", valueName: "folder"))
@@ -790,9 +794,17 @@ struct SourcesCommand: AsyncParsableCommand {
 
         func run() async throws {
             let format = output.resolved
-            try await runCommand(format: format) { [folder] () throws(PoolError) in
+            try await runCommand(format: format) { [folder] () async throws(PoolError) in
                 let source: FolderSource
-                do throws(SourceError) { source = try FolderSource(root: URL(filePath: (folder as NSString).expandingTildeInPath)) } catch { throw PoolError(error) }
+                do throws(SourceError) {
+                    source = try FolderSource(root: URL(filePath: (folder as NSString).expandingTildeInPath))
+                    // Before the source is kept: a folder macOS holds must not leave every later pass waiting on it.
+                    try await source.requireAnswer()
+                } catch {
+                    throw Task.isCancelled ? .cancelled : PoolError(error)
+                }
+                // Ctrl-C while macOS asked: the open goes on, so the answer may still come in time.
+                guard !Task.isCancelled else { throw .cancelled }
                 let (store, _) = try makeStore()
                 let isNew = try !fromIndex { () throws(IndexError) in try store.sources() }.contains(source.id)
                 try fromIndex { () throws(IndexError) in try store.addSource(source.id) }

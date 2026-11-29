@@ -43,6 +43,8 @@ public enum PoolError: Error, Sendable, Hashable {
     /// `pool uninstall --yes` removed what it could; each entry is one thing left, with why.
     case uninstallIncomplete([String])
     case change(ChangeProblem)
+    /// A folder (its path) that did not open in time: macOS may be asking the person whether pool may read it.
+    case notAnswering(String)
     case cancelled
 
     /// What can go wrong with people: the faces in the index, and what the person said about them.
@@ -98,6 +100,7 @@ public enum PoolError: Error, Sendable, Hashable {
         self = switch error {
         case .access(let failure): .access(failure)
         case .unreadable(let reason): .io(reason)
+        case .notAnswering(let path): .notAnswering(path)
         case .unknownSource(let id): .io("Unknown source \(id)")
         }
     }
@@ -327,6 +330,7 @@ public enum PoolError: Error, Sendable, Hashable {
         case .change(.unanswered): "change.unanswered"
         case .change(.pending): "change.pending"
         case .change(.failed): "change.failed"
+        case .notAnswering: "source.not_answering"
         case .cancelled: "cancelled"
         }
     }
@@ -388,6 +392,8 @@ public enum PoolError: Error, Sendable, Hashable {
         case .change(.pending(let kind, let since)):
             "macOS may still be asking at the Mac about an earlier change (\(kind), \(since.formatted(date: .abbreviated, time: .shortened))), so pool does not ask about another."
         case .change(.failed(let reason)): "The change was not made: \(reason)"
+        case .notAnswering(let path):
+            "The folder \(path) did not open within \(FolderSource.answerLimit.components.seconds) s: most likely macOS is asking at the Mac whether pool may read it, and nobody has answered."
         case .cancelled: "Cancelled."
         }
     }
@@ -438,6 +444,8 @@ public enum PoolError: Error, Sendable, Hashable {
         case .people(.noTerminal): "An agent names people with the plain commands: list the groups, write a sheet, show it to the person, name by id."
         case .newerIndex: "Update pool to the version that made the index, or a later one; this version leaves the index as it is."
         case .uninstallIncomplete: "Everything else is removed. Fix what each reason says (a folder's permissions, a file that is locked), then run the same command again: what is gone stays gone."
+        case .notAnswering:
+            "Ask the person at the Mac to answer the question macOS shows about this folder (a disk that is asleep or a network share answers on its own), then run the command again."
         case .indexerRunning: "Search works meanwhile. `pool status` shows its progress; `pool service uninstall` stops the background service."
         case .change(.unsupported): "Only the Photos library takes changes; a folder is read as it is."
         case .change(.ambiguousAlbum(_, let ids)): "Name the album by its id: \(ids.joined(separator: ", "))."
@@ -483,7 +491,7 @@ public enum PoolError: Error, Sendable, Hashable {
             [
                 PeopleDesk.unnamedGroups,
                 Next("pool people sheet g1 --out \(Next.sheetFile("pool-faces.jpg"))", why: "Writes a group's best faces to one picture to show the person."),
-                Next("pool people name g1 NAME", why: "Names the group once the person says who it is."),
+                Next("pool people name --help", why: "How to name a group once the person says who it is."),
             ]
         case .people(.nothingToUndo), .people(.unknownFace):
             [Next("pool people groups", why: "Lists the groups of faces and who they are.")]
@@ -493,6 +501,8 @@ public enum PoolError: Error, Sendable, Hashable {
             [Next("pool albums", why: "Lists every album with its id and kind.")]
         case .change(.pending), .change(.unanswered):
             [Next("pool changes", why: "Lists what pool changed and which change is still waiting on the person.")]
+        case .notAnswering:
+            [Next(Argv.rerun(), why: "The same command again, once the person has answered macOS's question at the Mac.")]
         case .model(.loadFailed), .storage:
             [Next("pool doctor", why: "Checks access, model, index and service in one go.")]
         default: []
@@ -527,6 +537,7 @@ public enum PoolError: Error, Sendable, Hashable {
         .notFound([]), .indexerRunning(pid: 0), .storage(""), .newerIndex, .io(""), .verifier(""), .places(.notInstalled), .places(.downloadFailed("")), .config(""), .uninstallIncomplete([]), .cancelled,
         .change(.unsupported(source: "<id>", kind: "<kind>")), .change(.refused("")), .change(.ambiguousAlbum("<title>", ids: [])),
         .change(.declined), .change(.unanswered(seconds: 0)), .change(.pending(kind: "<kind>", since: Date(timeIntervalSince1970: 0))), .change(.failed("")),
+        .notAnswering("<path>"),
     ]
 
     public var isRetrySafe: Bool {
@@ -586,4 +597,30 @@ public enum PoolError: Error, Sendable, Hashable {
 extension PoolError: LocalizedError {
     public var errorDescription: String? { message }
     public var recoverySuggestion: String? { hint }
+}
+
+/// A source a pass left as it was, as `pool.index/1` lists it under `problems`: what a command reading it
+/// alone would have failed with.
+public struct SourceProblem: Sendable, Hashable, Encodable {
+    public var source: String
+    public var code: String
+    public var message: String
+    public var hint: String?
+}
+
+extension IndexSummary {
+    public var problems: [SourceProblem] {
+        notAnswering.map { id in
+            let error = PoolError.notAnswering(id.hasPrefix(AssetSources.folderIDPrefix) ? String(id.dropFirst(AssetSources.folderIDPrefix.count)) : id)
+            return SourceProblem(source: id, code: error.code, message: error.message, hint: error.hint)
+        }
+    }
+
+    /// What the person can do about `problems`, `retry` being the pass to run again: both need them, so
+    /// both are marked `writes`.
+    public func problemNext(retry: String) -> [Next] {
+        guard !notAnswering.isEmpty else { return [] }
+        return [Next(retry, why: "The same pass again, once the person has answered macOS's question at the Mac.")]
+            + notAnswering.map { Next("pool sources remove \(Argv.quoted($0))", why: "Forgets the folder and its photos instead; the person's decision.") }
+    }
 }

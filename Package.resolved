@@ -1,5 +1,5 @@
 {
-  "originHash" : "3d1e2ec294cca6e0e908dc9267c21705dda9c592128b4da838f3d6e06eda9c8e",
+  "originHash" : "518b60e676ee2eace14156c14972d1484387e404923faea930ff2901bf433399",
   "pins" : [
     {
       "identity" : "eventsource",
@@ -24,8 +24,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/ram-company/pool-kit-binaries",
       "state" : {
-        "revision" : "698a1121eab265f6e060122b1a7c1a76c8d3190d",
-        "version" : "0.1.0"
+        "revision" : "67e5199017d38f6afe44305992e533b635a875a2",
+        "version" : "0.1.1"
       }
     },
     {

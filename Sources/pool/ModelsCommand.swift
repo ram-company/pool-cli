@@ -116,7 +116,7 @@ struct ModelsCommand: AsyncParsableCommand {
             abstract: "Add your own model from a folder of Core ML files.",
             discussion: """
                 The folder holds pool-model.json (the manifest: input size, batch, dimension, tokenizer), image and text \
-                models as .mlpackage or .mlmodelc, and the tokenizer files the manifest names; README.md describes it. \
+                models as .mlpackage or .mlmodelc, and the tokenizer files the manifest names; .docs/models.md in pool's source describes the layout. \
                 The folder is copied, checked against parity.json when it has one, and timed on this Mac's engines.
                 """,
         )

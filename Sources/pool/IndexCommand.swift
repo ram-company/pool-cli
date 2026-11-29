@@ -93,6 +93,13 @@ struct IndexCommand: AsyncParsableCommand, Writes {
     /// The flags that start an opt-in job, for the sentences that name them.
     static let jobFlags = "--videos, --creators, --read-text, --describe or --people"
 
+    /// The options that set up the pass itself, not a job or its scope (true for one that takes a value). Not
+    /// `--folder`: the index holds the folder it resolved, and a relative path elsewhere names another.
+    static let passOptions: [String: Bool] = [
+        "--retry-failures": false, "--limit": true, "--encoders": true, "--remote-workers": true,
+        "--no-icloud": false, "--model": true, "--format": true, "--json": false,
+    ]
+
     func run() async throws {
         let format = output.resolved
         // Watching never ends by itself, so a reader that leaves still ends it.
@@ -175,6 +182,10 @@ struct IndexCommand: AsyncParsableCommand, Writes {
                         Progress.line("Waiting for the indexer (pid \(pid)) to finish its pass")
                     } }
                     let summary = try await indexPass(indexer, sources: sources, options: options)
+                    // A folder that did not answer would hold every job's reads of its photos the same way.
+                    let answering = sources.filter { !summary.notAnswering.contains($0.id) }
+                    // A suggestion never carries an agreement, and the job that needed it would be refused without one.
+                    let retry = describerModel?.uploadsPhotos(config: config) == true ? Argv.rerun(keeping: Self.passOptions) : Argv.rerun()
                     let screenshots = try screenshotLabeler?.readyForPool()
                     _ = try await fromIndexer { () async throws(IndexingError<PoolError>) in try await indexer.labelCategories(screenshots: screenshots, photoHead: PhotoCategoryHead.installed) }
                     // Settled against the index as this pass left it: a photo it imported has its place only now.
@@ -183,7 +194,7 @@ struct IndexCommand: AsyncParsableCommand, Writes {
                     // Each job runs on every source that can do it; one that no source can is an error, not a skip.
                     var creatorSummary: Indexer.CreatorSummary?
                     if creators {
-                        guard let library = sources.first(where: { $0.id == PhotoLibrarySource.sourceID }) else {
+                        guard let library = answering.first(where: { $0.id == PhotoLibrarySource.sourceID }) else {
                             throw .query(.invalidArgument("--creators reads what Photos records on an original; this index has no Photos library."))
                         }
                         guard photoLibrary.readsCreators else {
@@ -194,7 +205,7 @@ struct IndexCommand: AsyncParsableCommand, Writes {
                     }
                     var textSummary: Indexer.TextSummary?
                     if readText {
-                        for source in sources {
+                        for source in answering {
                             let part = try await fromIndexer { () async throws(IndexingError<PoolError>) in try await indexer.readText(source: source, query: scope) }
                             textSummary = textSummary.map { $0 + part } ?? part
                         }
@@ -202,7 +213,7 @@ struct IndexCommand: AsyncParsableCommand, Writes {
                     }
                     var describeSummary: Indexer.DescribeSummary?
                     if let describerModel {
-                        for source in sources {
+                        for source in answering {
                             let part = try await indexer.describe(source: source, query: scope, describer: describerModel, chat: chat)
                             describeSummary = describeSummary.map { $0 + part } ?? part
                         }
@@ -210,7 +221,7 @@ struct IndexCommand: AsyncParsableCommand, Writes {
                     }
                     var peopleSummary: Indexer.PeopleSummary?
                     if let faceEmbedding {
-                        for source in sources {
+                        for source in answering {
                             let part = try await indexer.readFaces(source: source, query: scope, embedding: faceEmbedding)
                             peopleSummary = peopleSummary.map { $0 + part } ?? part
                         }
@@ -229,7 +240,7 @@ struct IndexCommand: AsyncParsableCommand, Writes {
                         videoOptions.job = .videoFrames(videoScope)
                         // iCloud serves whole video renditions, slower and larger than thumbnails.
                         videoOptions.remoteWorkers = min(remoteWorkers, 24)
-                        videoSummary = try await indexPass(indexer, sources: sources, options: videoOptions)
+                        videoSummary = try await indexPass(indexer, sources: answering, options: videoOptions)
                     }
                     // The lock ends with this block, before the wait for the next pass: held across it, the
                     // service would keep every other `pool index` out for the whole interval.
@@ -241,14 +252,21 @@ struct IndexCommand: AsyncParsableCommand, Writes {
                         struct Report: Encodable {
                             let index: IndexSummary; let creators: Indexer.CreatorSummary?; let text: Indexer.TextSummary?
                             let describe: Indexer.DescribeSummary?; let people: Indexer.PeopleSummary?; let videos: Videos?
+                            let problems: [SourceProblem]?
                         }
                         print(Output.envelope("pool.index/1", Report(
                             index: summary, creators: creatorSummary, text: textSummary, describe: describeSummary, people: peopleSummary,
                             videos: videoSummary.flatMap { summary in frames.map { Videos(summary: summary, library: $0) } },
-                        ), next: peopleSummary == nil ? [] : [PeopleDesk.unnamedGroups, Next("pool people", why: "Everyone with a name, named here or in Photos.")]))
+                            problems: summary.problems.isEmpty ? nil : summary.problems,
+                        ), next: summary.problemNext(retry: retry) + (peopleSummary == nil ? [] : [PeopleDesk.unnamedGroups, Next("pool people", why: "Everyone with a name, named here or in Photos.")])))
                     } else {
                         let rate = summary.embeddingSeconds > 0 ? Double(summary.embedded) / summary.embeddingSeconds : 0
                         print("Embedded \(summary.embedded) photos in \(Int(summary.seconds)) s (\(String(format: "%.0f", rate))/s while embedding; \(summary.fromLocal) on this Mac, \(summary.fromRemote) from iCloud, \(summary.encoders) encoders). \(summary.progress.embedded) of \(summary.progress.total) indexed, \(summary.unavailable) unavailable this pass, \(summary.progress.failed) failed, \(summary.progress.located) with a location.")
+                        for problem in summary.problems {
+                            printError("warning: \(Output.terminalSafe(problem.message)) Its photos stay in the index as they were.\n")
+                            if let hint = problem.hint { printError("hint: \(Output.terminalSafe(hint))\n") }
+                        }
+                        printNext(summary.problemNext(retry: retry))
                         if let creatorSummary {
                             print("Read the creator app of \(creatorSummary.checked) photos in \(Int(creatorSummary.seconds)) s; \(creatorSummary.found) had one recorded, \(creatorSummary.unreadable) could not be read and wait for the next run.")
                         }
