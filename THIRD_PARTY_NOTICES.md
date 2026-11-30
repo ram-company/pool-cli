@@ -1,15 +1,8 @@
 # Third-party notices
 
-`pool` (`sdk/cli`) includes or depends on the third-party software below, PoolKit's included, since `pool` links it. Each part keeps its own licence. The Apache License 2.0 in [LICENSE](LICENSE) covers only Random Access Memories Co.'s own code in this folder, not these parts.
+`pool` includes or depends on the third-party software below, PoolKit's included, since `pool` links it. Each part keeps its own licence. The Apache License 2.0 in [LICENSE](LICENSE) covers only Random Access Memories Co.'s own code in this folder, not these parts.
 
-The Swift packages section and every licence text between `file:begin` and `file:end` markers are generated. After `Package.resolved` changes, run from the repository root:
-
-```sh
-(cd sdk/cli && swift package resolve)
-uv run --script sdk/ios/Notices/notices.py sdk/cli
-```
-
-The same command with `--check` exits with an error when this file is stale; the `sdk-cli` workflow runs that check.
+The Swift packages section and every licence text between `file:begin` and `file:end` markers are generated from `Package.resolved` and each package's own checkout, and checked before every change is merged.
 
 ## Shipped in the binary
 

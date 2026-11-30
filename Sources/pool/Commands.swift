@@ -8,9 +8,15 @@ struct SearchCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "search",
         abstract: "Find photos by what they show, filtered by date, place and kind.",
+        discussion: """
+            Give several short wordings of one thing in one search, `pool search "a dog in snow" "a puppy in the snow"`: their \
+            average finds more than one long wording. Each match carries what the index holds to check it (category, traits, \
+            keywords, whether text was read, and the text that matched with --words or --hybrid), and the document says what \
+            each --place, --person, --album and --category name was taken for in `resolvedFilters`.
+            """,
     )
 
-    @Argument(help: "What the photos show, e.g. \"a person skateboarding\". Several wordings are averaged. Optional when filters are given.")
+    @Argument(help: "What the photos show, e.g. \"a person skateboarding\". Give several short wordings: they are averaged, which beats one long wording. Optional when filters are given.")
     var texts: [String] = []
 
     @OptionGroup var filters: FilterOptions
@@ -24,7 +30,9 @@ struct SearchCommand: AsyncParsableCommand {
             query.texts = texts.compactMap { $0.trimmingCharacters(in: .whitespaces).nilIfEmpty }
             try filters.apply(to: &query)
             let (store, embedding) = try makeStore(model: model.model)
-            printMatches(try await Search(store: store, embedding: embedding).results(for: query), offset: query.offset, format: format)
+            let search = Search(store: store, embedding: embedding)
+            let results = try await search.results(for: query)
+            printMatches(results, rows: try search.rows(for: results, query: query), offset: query.offset, format: format)
         }
     }
 }
@@ -33,6 +41,7 @@ struct SimilarCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "similar",
         abstract: "Find photos that look like a library photo.",
+        discussion: "Scores compare photo with photo, so they run far higher than a text search's (about 0.5 to 1 against about 0 to 0.2): never carry a --min-score from one to the other.",
     )
 
     @Argument(help: "The id of a library photo.")
@@ -49,7 +58,9 @@ struct SimilarCommand: AsyncParsableCommand {
             query.similarTo = id
             try filters.apply(to: &query)
             let (store, embedding) = try makeStore(model: model.model)
-            printMatches(try await Search(store: store, embedding: embedding).results(for: query), offset: query.offset, format: format)
+            let search = Search(store: store, embedding: embedding)
+            let results = try await search.results(for: query)
+            printMatches(results, rows: try search.rows(for: results, query: query), offset: query.offset, format: format)
         }
     }
 }
@@ -147,7 +158,7 @@ struct ExportCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "export",
         abstract: "Write a JPEG of each photo (a video gives its poster frame), downloading from iCloud when needed.",
-        discussion: "A photo that cannot be loaded does not stop the rest: it is listed with the reason, in `data.failed` or on stderr. An id the index does not hold is refused before anything is written.",
+        discussion: "Each file is named for its own photo, and `data.files` lists them in the order of the ids. A photo that cannot be loaded does not stop the rest: it is listed with the reason, in `data.failed` or on stderr. With --no-icloud a photo only in iCloud is listed there as `image.not_on_this_mac` instead of downloaded. An id the index does not hold is refused before anything is written.",
     )
 
     @Argument(help: "Photo ids.")
@@ -163,15 +174,18 @@ struct ExportCommand: AsyncParsableCommand {
     @Option(help: ArgumentHelp("Long side.", valueName: "pixels"))
     var size = 2048
 
+    @Flag(name: .customLong("no-icloud"), help: "Export only photos already on this Mac; one only in iCloud is listed as not exported.")
+    var noICloud = false
+
     @OptionGroup var output: DocumentOptions
 
     func run() async throws {
         let format = output.resolved
-        try await runCommand(format: format) { [ids, out, to, size] () throws(PoolError) in
+        try await runCommand(format: format) { [ids, out, to, size, noICloud] () throws(PoolError) in
             guard let folder = out ?? to else { throw .query(.invalidArgument("Say where to write the copies: --out <dir>.")) }
             let (store, _) = try makeStore()
             let directory = URL(filePath: (folder as NSString).expandingTildeInPath)
-            let export = try await Images.export(ids: ids, store: store, to: directory, longSide: size) { done, total in
+            let export = try await Images.export(ids: ids, store: store, to: directory, longSide: size, onThisMacOnly: noICloud) { done, total in
                 Progress.line("Exporting \(done) of \(total)")
             }
             Progress.finish()
@@ -703,16 +717,18 @@ struct CategoriesCommand: AsyncParsableCommand {
     )
 
     @OptionGroup var list: ListWord
+    @OptionGroup var page: PageOptions
     @OptionGroup var output: OutputOptions
 
     func run() async throws {
         let format = output.resolved
-        try await runCommand(format: format) { [list] () throws(PoolError) in
+        try await runCommand(format: format) { [list, page] () throws(PoolError) in
             try list.check("pool categories")
             let (store, _) = try makeStore(model: SearchModel.siglip2.id)
-            let categories = try fromIndex { () throws(IndexError) in try store.categories() }
+            let all = try fromIndex { () throws(IndexError) in try store.categories() }
+            let (categories, more) = try page.page(of: all, "auto albums")
             let next = categories.prefix(1).map { Next("pool search --category \($0.category) --limit 30", why: "The newest photos in that auto album.") }
-            printList("pool.categories/1", categories, next: next, format: format, id: \.category) {
+            printList("pool.categories/1", categories, totalCount: all.count, next: next, more: more, format: format, id: \.category) {
                 for item in categories { print("\(item.category.padding(toLength: 16, withPad: " ", startingAt: 0)) \(item.count)") }
             }
         }
@@ -730,17 +746,19 @@ struct AlbumsCommand: AsyncParsableCommand {
     struct List: AsyncParsableCommand {
         static let configuration = CommandConfiguration(abstract: "The albums `--album` can filter by, with how many indexed photos each holds.")
 
+        @OptionGroup var page: PageOptions
         @OptionGroup var output: OutputOptions
 
-        func run() async throws { try await AlbumsCommand.list(format: output.resolved) }
+        func run() async throws { try await AlbumsCommand.list(page: page, format: output.resolved) }
     }
 
-    static func list(format: Format) async throws {
+    static func list(page: PageOptions, format: Format) async throws {
         try await runCommand(format: format) { () throws(PoolError) in
             let (store, _) = try makeStore()
-            let collections = try fromIndex { () throws(IndexError) in try store.albums() }.filter { !$0.kind.isPerson }
+            let all = try fromIndex { () throws(IndexError) in try store.albums() }.filter { !$0.kind.isPerson }
+            let (collections, more) = try page.page(of: all, "albums")
             let next = Next.albumSearch(in: collections).map { [$0] } ?? []
-            printList("pool.albums/1", collections, next: next, format: format, id: \.id) {
+            printList("pool.albums/1", collections, totalCount: all.count, next: next, more: more, format: format, id: \.id) {
                 for collection in collections {
                     let count = String(collection.count).padding(toLength: 6, withPad: " ", startingAt: 0)
                     let kind = collection.kind.rawValue.padding(toLength: 8, withPad: " ", startingAt: 0)
@@ -762,15 +780,17 @@ struct SourcesCommand: AsyncParsableCommand {
     struct List: AsyncParsableCommand {
         static let configuration = CommandConfiguration(abstract: "Print every source id.")
 
+        @OptionGroup var page: PageOptions
         @OptionGroup var output: OutputOptions
 
         func run() async throws {
             let format = output.resolved
-            try await runCommand(format: format) { () throws(PoolError) in
+            try await runCommand(format: format) { [page] () throws(PoolError) in
                 let (store, _) = try makeStore()
                 struct Source: Encodable { let id: String }
-                let sources = try fromIndex { () throws(IndexError) in try store.sources() }.map(Source.init)
-                printList("pool.sources/1", sources, format: format, id: \.id) {
+                let all = try fromIndex { () throws(IndexError) in try store.sources() }.map(Source.init)
+                let (sources, more) = try page.page(of: all, "sources")
+                printList("pool.sources/1", sources, totalCount: all.count, more: more, format: format, id: \.id) {
                     for source in sources { print(Output.terminalSafe(source.id)) }
                 }
             }

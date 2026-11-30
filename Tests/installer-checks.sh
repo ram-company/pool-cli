@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-installer="$(cd "$(dirname "$0")/.." && pwd)/install.sh"
+folder="$(cd "$(dirname "$0")/.." && pwd)"
+installer="$folder/install.sh"
 root="$(mktemp -d)"
 trap 'rm -rf "$root"' EXIT
 app="Pool CLI.app"
@@ -99,5 +100,37 @@ echo old > "$share/.installed-by-mise-sdk-cli-install"
 install_from "$prefix" "$(source_folder mark-upgrade upgrade)"
 check "an upgrade replaces the mark of an earlier installer with the new one" \
   '[ -f "$share/.installed-by-pool-installer" ] && [ ! -e "$share/.installed-by-mise-sdk-cli-install" ] && [ "$("$prefix/bin/pool")" = upgrade ]'
+
+prefix="$root/piped"
+POOL_INSTALL_PREFIX="$prefix" POOL_INSTALL_FROM="$(source_folder piped-new piped)" bash < "$installer" > "$root/out.txt" 2>&1
+check "the installer works read from stdin, as a download runs it" '[ "$("$prefix/bin/pool")" = piped ]'
+
+# A command line without its comment or description.
+steps() { sed -E 's/^ +//; s/ +#.*$//; s/  .*$//'; }
+readme_steps="$(awk '/^## Quick start/ { section = 1 } section && /^```bash/ { block = 1; next } block && /^```/ { exit } block' "$folder/README.md" | steps)"
+cask_steps="$(awk '/caveats <<~EOS/ { inside = 1; next } /^ *EOS/ { inside = 0 } inside && /^      pool /' "$folder/Release/pool.rb" | steps)"
+installer_steps="$(awk '/^Next:/ { inside = 1; next } inside && /^  pool /' "$root/out.txt" | steps)"
+check "the README, the cask and the installer give the same first steps" \
+  '[ -n "$readme_steps" ] && [ "$readme_steps" = "$cask_steps" ] && [ "$readme_steps" = "$installer_steps" ]'
+
+# A release carries its own installer, so a later change to the default branch never reaches someone installing that release.
+installer_urls="$(grep -ohE 'https://[^ `"<>)]*install\.sh' "$installer" "$folder/README.md" "$folder/AGENTS.md" "$folder/.docs/"*.md "$folder/Release/pool.rb" || true)"
+check "every link to the installer is a release's copy" \
+  '[ -n "$installer_urls" ] && ! grep -vqE "^https://github\.com/ram-company/pool-cli/releases/(latest/download|download/v[0-9][0-9.]*)/install\.sh$" <<< "$installer_urls"'
+
+# A curl that records what it was asked for and fails, so no download happens.
+mkdir -p "$root/fake-bin"
+printf '#!/bin/sh\necho "$*" >> "%s/curl.log"\nexit 22\n' "$root" > "$root/fake-bin/curl"
+chmod +x "$root/fake-bin/curl"
+asked() { : > "$root/curl.log"; PATH="$root/fake-bin:$PATH" POOL_INSTALL_PREFIX="$root/stamp" "$@" bash "$root/stamped.sh" > /dev/null 2>&1 || true; cat "$root/curl.log"; }
+"$folder/Release/stamp-installer.sh" 9.8.7 "$root/stamped.sh" > /dev/null
+check "a release's copy of the installer differs only in its version" \
+  '[ "$(diff "$installer" "$root/stamped.sh" | grep -c "^[<>]")" = 2 ] && grep -qx "release_version=\"9.8.7\"" "$root/stamped.sh"'
+check "and downloads that release, not the latest" \
+  'asked env | grep -q "releases/download/v9.8.7/pool-macos-arm64.tar.gz" && ! asked env | grep -q latest'
+check "unless POOL_VERSION names another" 'asked env POOL_VERSION=1.0.0 | grep -q "releases/download/v1.0.0/"'
+check "an unstamped installer still downloads the latest" \
+  'cp "$installer" "$root/stamped.sh" && asked env | grep -q "releases/latest/download/"'
+check "a version that is not one is refused" '! "$folder/Release/stamp-installer.sh" "1.0; rm" "$root/bad.sh" 2> /dev/null'
 
 [ "$failures" -eq 0 ] || { echo "$failures installer checks failed" >&2; exit 1; }

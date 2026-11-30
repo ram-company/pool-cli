@@ -4,7 +4,5 @@ Copyright 2026 Random Access Memories Co.
 This product includes software developed at
 Random Access Memories Co. (https://pool.day).
 
-pool links PoolKit, which is not open source and comes as a prebuilt binary
-under its own terms. Those terms do not allow using PoolKit or pool to build
-search into another product or service without a PoolKit licence. Contact
-licensing@pool.day.
+pool links PoolKit, which comes as a prebuilt binary under its own terms, in
+POOLKIT-TERMS.md. Licensing: licensing@pool.day.

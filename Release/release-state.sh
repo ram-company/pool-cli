@@ -1,14 +1,18 @@
 #!/usr/bin/env bash
 set -uo pipefail
 
-if [ $# -ne 2 ]; then
-  echo "usage: GH_TOKEN=… $0 <owner/repository> <tag>" >&2
+if [ $# -lt 2 ] || [ $# -gt 3 ] || { [ $# -eq 3 ] && [ "$3" != --published-ok ]; }; then
+  echo "usage: GH_TOKEN=… $0 <owner/repository> <tag> [--published-ok]" >&2
   exit 64
 fi
 
 if answer="$(gh release view "$2" --repo "$1" --json isDraft --jq .isDraft 2>&1)"; then
   if [ "$answer" = "true" ]; then
     echo draft
+    exit 0
+  fi
+  if [ "${3:-}" = --published-ok ]; then
+    echo published
     exit 0
   fi
   echo "error: $2 is already published on $1; a published release is never replaced. Raise the version first." >&2

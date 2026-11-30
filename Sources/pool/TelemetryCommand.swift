@@ -49,7 +49,7 @@ enum RunRecord {
         if debug {
             return printError("telemetry: " + Output.json(event) + "\n")
         }
-        guard (try? Telemetry().record(event)) == true else { return }
+        guard (try? Telemetry().record(event, notice: { printError(Telemetry.notice + "\n") })) == true else { return }
         startSend()
     }
 

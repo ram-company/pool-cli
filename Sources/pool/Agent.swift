@@ -11,6 +11,7 @@ struct DoctorCommand: AsyncParsableCommand {
         abstract: "Check Photos access, the model, the index and the background service, with the fix for each.",
     )
 
+    @OptionGroup var page: PageOptions
     @OptionGroup var output: OutputOptions
 
     /// One check, as a listing's item: `ids` prints the names.
@@ -25,12 +26,13 @@ struct DoctorCommand: AsyncParsableCommand {
 
     func run() async throws {
         let format = output.resolved
-        try await runCommand(format: format) { () throws(PoolError) in
-            let checks = Self.checks()
-            let healthy = !checks.contains { $0.status == .fail }
+        try await runCommand(format: format) { [page] () throws(PoolError) in
+            let all = Self.checks()
+            let healthy = !all.contains { $0.status == .fail }
             struct Report: Encodable { let healthy: Bool }
-            let next = checks.compactMap(\.next).reduce(into: [Next]()) { if !$0.contains($1) { $0.append($1) } }
-            printList("pool.doctor/1", checks, extra: Report(healthy: healthy), next: next, format: format, id: \.name) {
+            let (checks, more) = try page.page(of: all, "checks")
+            let next = all.compactMap(\.next).reduce(into: [Next]()) { if !$0.contains($1) { $0.append($1) } }
+            printList("pool.doctor/1", checks, totalCount: all.count, extra: Report(healthy: healthy), next: next, more: more, format: format, id: \.name) {
                 for check in checks {
                     let mark = switch check.status { case .ok: "ok  "; case .warn: "warn"; case .fail: "FAIL" }
                     print("\(mark)  \(check.name): \(check.detail)")

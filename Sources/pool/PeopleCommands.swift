@@ -23,24 +23,26 @@ struct PeopleCommand: AsyncParsableCommand {
     struct List: AsyncParsableCommand {
         static let configuration = CommandConfiguration(abstract: "Everyone with a name, named here or in Photos, for `--person` (`me` is the owner).")
 
+        @OptionGroup var page: PageOptions
         @OptionGroup var output: OutputOptions
 
         func run() async throws {
             let format = output.resolved
-            try await runCommand(format: format) { () throws(PoolError) in
-                let people = try desk().list()
+            try await runCommand(format: format) { [page] () throws(PoolError) in
+                let all = try desk().list()
+                let (people, more) = try page.page(of: all, "people")
                 var next = people.first.map { first in
                     // `--person=Name`: a name that starts with a dash must stay a value.
                     [Next("pool search --person=\(Argv.quoted(first.kind == "me" ? "me" : first.name)) --limit 20", why: "Lists those photos; add text to search inside them.")]
                 } ?? []
                 next.append(PeopleDesk.unnamedGroups)
-                printList("pool.people/1", people, next: next, format: format, id: \.id) {
+                printList("pool.people/1", people, totalCount: all.count, next: next, more: more, format: format, id: \.id) {
                     for person in people {
                         let count = String(person.photos).padding(toLength: 7, withPad: " ", startingAt: 0)
                         let kind = person.kind.padding(toLength: 8, withPad: " ", startingAt: 0)
                         print("\(count)\(kind)\(person.id.padding(toLength: 10, withPad: " ", startingAt: 0))\(Output.terminalSafe(person.name))")
                     }
-                    if people.isEmpty { printNext([PeopleDesk.findFaces]) }
+                    if all.isEmpty { printNext([PeopleDesk.findFaces]) }
                 }
             }
         }
@@ -279,18 +281,24 @@ struct PeopleCommand: AsyncParsableCommand {
         struct ListModels: AsyncParsableCommand {
             static let configuration = CommandConfiguration(commandName: "list", abstract: "List the face models and which are installed.")
 
+            @OptionGroup var page: PageOptions
             @OptionGroup var output: OutputOptions
 
             func run() async throws {
-                // `installed` as for search models: for macOS's own it means this macOS has it.
-                struct Row: Encodable { let id: String; let name: String; let summary: String; let license: String; let installed: Bool }
-                var rows = [Row(
-                    id: FaceEmbedders.apple, name: "macOS face vector", summary: "What macOS makes for its own Photos app; nothing to install. The default where this macOS has it.",
-                    license: "part of macOS", installed: macInternals.faces.appleIsAvailable)]
-                rows += FaceModel.catalog.map { Row(id: $0.id, name: $0.name, summary: $0.summary, license: $0.license, installed: $0.isInstalled) }
-                printList("pool.people.models/1", rows, next: [Next("pool index --people", why: "Reads faces with the best model that is installed.")], format: output.resolved, id: \.id) {
-                    for row in rows {
-                        print("\(row.id.padding(toLength: 10, withPad: " ", startingAt: 0))\((row.installed ? "installed" : "not installed").padding(toLength: 15, withPad: " ", startingAt: 0))\(row.name)\n    \(row.summary)")
+                let format = output.resolved
+                try await runCommand(format: format) { [page] () throws(PoolError) in
+                    // `installed` as for search models: for macOS's own it means this macOS has it.
+                    struct Row: Encodable { let id: String; let name: String; let summary: String; let license: String; let installed: Bool }
+                    var all = [Row(
+                        id: FaceEmbedders.apple, name: "macOS face vector", summary: "What macOS makes for its own Photos app; nothing to install. The default where this macOS has it.",
+                        license: "part of macOS", installed: macInternals.faces.appleIsAvailable)]
+                    all += FaceModel.catalog.map { Row(id: $0.id, name: $0.name, summary: $0.summary, license: $0.license, installed: $0.isInstalled) }
+                    let (rows, more) = try page.page(of: all, "face models")
+                    let next = [Next("pool index --people", why: "Reads faces with the best model that is installed.")]
+                    printList("pool.people.models/1", rows, totalCount: all.count, next: next, more: more, format: format, id: \.id) {
+                        for row in rows {
+                            print("\(row.id.padding(toLength: 10, withPad: " ", startingAt: 0))\((row.installed ? "installed" : "not installed").padding(toLength: 15, withPad: " ", startingAt: 0))\(row.name)\n    \(row.summary)")
+                        }
                     }
                 }
             }

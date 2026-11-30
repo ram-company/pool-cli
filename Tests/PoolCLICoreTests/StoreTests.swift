@@ -241,6 +241,30 @@ import Testing
         #expect(settled.placeAreas.count == 1 && settled.places.isEmpty)
     }
 
+    @Test func aNameTakenForItsOutlineReportsOnlyThePlacesInsideIt() throws {
+        var photos = [record("in 1"), record("in 2"), record("namesake")]
+        photos[0].location = Coordinate(latitude: 41.05, longitude: 44.05)
+        photos[1].location = Coordinate(latitude: 41.06, longitude: 44.06)
+        photos[2].location = Coordinate(latitude: 39.8, longitude: -89.6)
+        _ = try store.sync(photos, source: "a")
+        let rows = try store.photoRows(ids: photos.map(\.id))
+        let here = PlacesTests.place(1, "Springfield", population: 50_000, 41.05, 44.05)
+        var there = PlacesTests.place(2, "Springfield", population: 114_000, 39.8, -89.6)
+        there.region = "Illinois"
+        there.country = "United States"
+        try store.savePlaces([
+            (try #require(rows["in 1"]), here), (try #require(rows["in 2"]), here), (try #require(rows["namesake"]), there),
+        ])
+        var query = PhotoQuery()
+        query.placeCandidates = ["Springfield": [[Area(shape: .polygon([
+            Coordinate(latitude: 40.95, longitude: 43.95), Coordinate(latitude: 40.95, longitude: 44.15),
+            Coordinate(latitude: 41.15, longitude: 44.15), Coordinate(latitude: 41.15, longitude: 43.95),
+        ]))]]]
+        let settled = try store.resolved(query)
+        #expect(settled.placeAreas.count == 1)
+        #expect(settled.resolvedFilters == [ResolvedFilter(filter: .place, asked: "Springfield", means: ["Springfield, Tbilisi, Georgia"])])
+    }
+
     @Test func aNamedPlaceAndAnOutlinedOneAreAlternatives() async throws {
         var photos = [record("in the outline"), record("filed under the name"), record("elsewhere")]
         photos[0].location = Coordinate(latitude: 41.05, longitude: 44.05)

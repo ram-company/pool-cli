@@ -28,7 +28,7 @@ pool similar "$PHOTO_ID"
 pool sheet $(pool search "sunset over the sea" --limit 12 --format ids) --out "$TMPDIR/pool-sheet.jpg"
 ```
 
-- Write search text as a short caption. Several wordings beat one long query.
+- Write search text as a short caption, in English. Give several short wordings in one search (`pool search "a dog on a beach" "a puppy by the sea"`): their average beats one long query.
 - Filters include dates (`--from`, `--to`), places (`--near lat,lon --radius 200m`, or `--place NAME` after a one-time `pool places install`), people (`--person`), albums, auto categories (`pool categories`), favorites, videos and screenshots.
 - Scores rank results; they are not a yes or no. Render a sheet with `pool sheet`, look at it, and drop the misses before calling something a match.
 

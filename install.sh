@@ -2,6 +2,8 @@
 set -euo pipefail
 
 repository="ram-company/pool-cli"
+# A release stamps its version here (Release/stamp-installer.sh), so its copy installs that release unless POOL_VERSION names another.
+release_version=""
 archive="pool-macos-arm64.tar.gz"
 # pool is the executable of this app: macOS shows a name and an icon only for an app.
 app="Pool CLI.app"
@@ -12,6 +14,10 @@ fail() {
   echo "error: $*" >&2
   exit 1
 }
+
+mark=".installed-by-pool-installer"
+# The mark's earlier name, which older copies carry; kept only to find them.
+earlier_mark=".installed-by-mise-sdk-cli-install"
 
 # What a release places beside the app; LICENSE.md is the name releases before Apache-2.0 used.
 licence_files="LICENSE NOTICE POOLKIT-TERMS.md THIRD_PARTY_NOTICES.md LICENSE.md"
@@ -68,8 +74,9 @@ main() {
       done
     else
       local release
-      if [ -n "${POOL_VERSION:-}" ]; then
-        release="https://github.com/$repository/releases/download/v${POOL_VERSION#v}"
+      local version="${POOL_VERSION:-$release_version}"
+      if [ -n "$version" ]; then
+        release="https://github.com/$repository/releases/download/v${version#v}"
       else
         release="https://github.com/$repository/releases/latest/download"
       fi
@@ -141,10 +148,10 @@ main() {
   done
   ln -sfn "$destination/$app/Contents/MacOS/pool" "$prefix/bin/pool"
   # `pool uninstall` removes a copy only when this mark says pool's own installer put it there.
-  echo "Installed by pool's install script" > "$destination/.installed-by-pool-installer"
-  # The mark's name before the rename; uninstall still accepts it, so it goes only once the new one is written.
-  if [ -f "$destination/.installed-by-mise-sdk-cli-install" ] && [ ! -L "$destination/.installed-by-mise-sdk-cli-install" ]; then
-    rm -f "$destination/.installed-by-mise-sdk-cli-install"
+  echo "Installed by pool's install script" > "$destination/$mark"
+  # Uninstall still accepts the earlier mark, so it goes only once the new one is written.
+  if [ -f "$destination/$earlier_mark" ] && [ ! -L "$destination/$earlier_mark" ]; then
+    rm -f "$destination/$earlier_mark"
   fi
 
   echo "Installed $prefix/bin/pool -> $destination/$app (signed: $current)"
@@ -191,7 +198,7 @@ WARNING
     cat <<NEXT
 Next:
   pool permissions request    allow Photos access, once
-  pool index                  build the index; search works while it runs with --partial
+  pool index                  download the model once (about 376 MB) and build the index; after the download, search works with --partial
   pool search "a dog on a beach"
 NEXT
   fi

@@ -177,4 +177,35 @@ import Testing
         #expect(try settings.value(for: "telemetry.enabled") == nil && settings.telemetry == nil)
         #expect(throws: PoolError.self) { try settings.set("telemetry.enabled", to: "maybe") }
     }
+
+    @Test func theNoticeIsShownOnceAndBeforeAnyEventIsKept() throws {
+        let telemetry = Telemetry(file: file, send: { _ in nil })
+        var shown = 0
+        try telemetry.record(event("a")) {
+            #expect((try? telemetry.status(off: nil).queued.isEmpty) == true)
+            shown += 1
+        }
+        try telemetry.record(event("b")) { shown += 1 }
+        #expect(shown == 1)
+        #expect(try telemetry.status(off: nil).queued.map(\.id) == ["a", "b"])
+
+        // A file kept before there was a notice: the next command shows it, once.
+        try Data(#"{"format":"\#(Telemetry.format)","id":"earlier","events":[]}"#.utf8).write(to: file)
+        try telemetry.record(event("c")) { shown += 1 }
+        try telemetry.record(event("d")) { shown += 1 }
+        #expect(shown == 2)
+
+        // Turned off and on again, it starts like a new install.
+        try telemetry.erase()
+        try telemetry.record(event("e")) { shown += 1 }
+        #expect(shown == 3)
+    }
+}
+
+extension Telemetry {
+    /// The tests that are not about the notice.
+    @discardableResult
+    func record(_ event: Event, now: Date = Date()) throws(PoolError) -> Bool {
+        try record(event, now: now, notice: { })
+    }
 }

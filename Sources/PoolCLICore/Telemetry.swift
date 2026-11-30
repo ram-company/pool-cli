@@ -83,8 +83,13 @@ public struct Telemetry: Sendable {
         var id: String
         /// The last time a send was started, so a burst of commands starts one.
         var attempted: Date?
+        /// Whether `notice` was shown for this install id; nil in a file from before there was one.
+        var noticed: Bool?
         var events: [Event] = []
     }
+
+    /// Shown on stderr once, before the first event is kept.
+    public static let notice = "pool records anonymous usage counts: the command, its options by name and how it ended, never a search text, a path or a name. `pool telemetry` shows what is sent; `pool telemetry disable` or DO_NOT_TRACK=1 turns it off. This notice is shown once."
 
     /// The status a send ended with; nil when the collector was not reached.
     public typealias Send = @Sendable (URLRequest) async -> Int?
@@ -201,12 +206,17 @@ public struct Telemetry: Sendable {
 
     // MARK: - Recording and sending
 
-    /// Keeps `event` for the next send, making the install id on the first one. True when a send
-    /// should start now: none was started in the last minute.
+    /// Keeps `event` for the next send, making the install id on the first one. `notice` runs first,
+    /// under the file's lock, when this install has not shown it yet. True when a send should start
+    /// now: none was started in the last minute.
     @discardableResult
-    public func record(_ event: Event, now: Date = Date()) throws(PoolError) -> Bool {
+    public func record(_ event: Event, now: Date = Date(), notice: () -> Void) throws(PoolError) -> Bool {
         try change { stored in
             var kept = stored ?? Stored(id: UUID().uuidString)
+            if kept.noticed != true {
+                notice()
+                kept.noticed = true
+            }
             kept.events = Array((kept.events + [event]).suffix(Self.room))
             stored = kept
             return kept.attempted.map { now.timeIntervalSince($0) >= Self.pause } ?? true

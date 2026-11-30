@@ -3,13 +3,13 @@
 import Foundation
 import PackageDescription
 
-/// In the monorepo PoolKit (`../ios`) and its undocumented macOS interfaces (`../spi`) build from source. The public
-/// repository holds this folder alone and gets their modules as prebuilt binaries; set `POOL_KIT_BINARIES` to a
+/// PoolKit and the platform package build from source when their sources sit beside this folder (`../ios`, `../spi`).
+/// Otherwise their modules come as prebuilt binaries; set `POOL_KIT_BINARIES` to a
 /// folder holding that package to build against a copy that is not published.
 let localBinaries = Context.environment["POOL_KIT_BINARIES"]
 let fromSource = localBinaries == nil
     && FileManager.default.fileExists(atPath: Context.packageDirectory + "/../ios/Engine/SearchEngineKit/Sources")
-let binariesVersion: Version = "0.1.1"
+let binariesVersion: Version = "0.1.2"
 
 let poolKit: [Package.Dependency] = if fromSource {
     [.package(path: "../ios"), .package(path: "../spi")]
@@ -56,9 +56,9 @@ let package = Package(
     ],
     dependencies: poolKit + [
         .package(url: "https://github.com/apple/swift-async-algorithms", from: "1.1.5"),
-        // The command-line parser. Kept out of sdk/ios so apps that embed PoolKit never resolve it.
+        // The command-line parser. Kept out of PoolKit so apps that embed it never resolve it.
         .package(url: "https://github.com/apple/swift-argument-parser", from: "1.6.0"),
-        // Same cap as sdk/ios: Collections 1.7 does not build with the Swift 6.4 toolchain.
+        // Same cap as PoolKit: Collections 1.7 does not build with the Swift 6.4 toolchain.
         .package(url: "https://github.com/apple/swift-collections", .upToNextMinor(from: "1.6.0")),
         // Reads the Hugging Face tokenizer.json of optional models (`pool models install`).
         .package(url: "https://github.com/huggingface/swift-transformers", from: "1.4.0"),
@@ -136,6 +136,9 @@ let package = Package(
             dependencies: [
                 "PoolCLICore",
                 "PoolTerminalUI",
+                // The commands as registered, so a test walks every one of them.
+                "pool",
+                .product(name: "ArgumentParser", package: "swift-argument-parser"),
                 kit("PoolSourcesTesting"),
                 kit("PoolFacesTesting"),
                 kit("PoolPeopleTesting"),

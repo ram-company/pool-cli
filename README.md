@@ -32,7 +32,7 @@ pool search "two people on a beach at sunset" --limit 3
 3 shown, ranked from 49656 photos
 ```
 
-The rows above are an example. A search over 49,000 photos takes 0.14 s.
+The rows above are an example. A search over 49,000 photos takes 0.14 s once the model is loaded. The first search after the Mac has sat idle loads the model and reads the index from disk, and took 0.7 to 2.1 s.
 
 It is built for coding agents and scripts first: piped output is JSON, every error says what to run next, and `pool skill` prints the guide an agent needs. In a terminal it prints tables like the one above.
 
@@ -47,7 +47,7 @@ brew install ram-company/tap/pool
 Or with the install script, into `~/.local` without sudo:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/ram-company/pool-cli/main/install.sh | bash
+curl -fsSL https://github.com/ram-company/pool-cli/releases/latest/download/install.sh | bash
 ```
 
 You need a Mac with Apple silicon on macOS 26 or later.
@@ -83,7 +83,7 @@ Set up pool on this Mac following https://raw.githubusercontent.com/ram-company/
 
 ```bash
 pool permissions request     # once: the macOS Photos prompt
-pool index                   # reads the library; safe to stop and run again
+pool index                   # downloads the model once (about 376 MB), then reads the library; safe to stop and run again
 pool search "a dog on a beach"
 ```
 
@@ -105,7 +105,7 @@ Write the text as a short caption of what you want to see; several wordings in o
 - **Suggestions say when they need you.** A `next` entry marked `writes: true` changes something or needs you at the Mac, such as the Photos prompt or the background service, so an agent asks before running it.
 - **Ids chain.** `--format ids` prints one id a line: `pool sheet $(pool search "a dog" --limit 12 --format ids)`.
 - **Exit codes:** 0 ok, 1 error, 3 Photos access, 4 still indexing, 64 bad arguments, 130 cancelled.
-- **It never prompts** and never waits longer than a tool call. Slow work is opt-in. Before a delete or a hide macOS itself asks you, at the Mac. A folder source in Documents, Desktop or Downloads can make macOS ask whether pool may read it: a folder that does not open within 10 seconds is skipped with `source.not_answering`, its photos stay as they were, and the rest of the pass goes on.
+- **It never prompts, and the everyday commands answer at once.** Searches and listings read the local index: a search over 49,000 photos takes 0.14 s. `pool index` is the exception: it waits for its whole pass. The first pass downloads the search model, about 376 MB, then reads every photo, which takes minutes on a large library; a later pass reads only what changed, 2 s when nothing did. An agent runs it in its own shell, or asks the person for `pool service install`, which keeps the index current in the background, and once the model is downloaded searches with `--partial` meanwhile. Downloads (`pool places install`, `pool models install`) and the opt-in jobs are slow too, and run only when asked. Before a delete or a hide macOS itself asks you, at the Mac, and pool waits up to 90 seconds for the answer (`--wait`). A folder source in Documents, Desktop or Downloads can make macOS ask whether pool may read it: a folder that does not open within 10 seconds is skipped with `source.not_answering`, its photos stay as they were, and the rest of the pass goes on.
 - **Nothing is uploaded** without your agreement: `--accept-upload` on the command, or, for a remote model, on its install, which saves the agreement for that provider's host. No suggested command ever adds that flag.
 - **`pool commands --summary`** lists every command with its options, whether it writes or can upload, and every error code with its exit code, in about 20 KB.
 
@@ -133,13 +133,13 @@ Find photos on this Mac with `pool`: run `pool skill` first and follow the guide
 
 ## Speed
 
-On a MacBook Pro with an M4 Pro, the default model embeds 361 photos a second once their thumbnails are loaded. Over 49,000 photos a text search takes 0.14 s, finding similar photos 0.04 s, and a background pass with nothing new 2 s. [Benchmarks](.docs/benchmarks.md) compares the models and engines, and says how each number was measured.
+On a MacBook Pro with an M4 Pro, the default model embeds 361 photos a second once their thumbnails are loaded. Over 49,000 photos a text search takes 0.14 s (the first after the Mac has sat idle, 0.7 to 2.1 s), finding similar photos 0.04 s, and a background pass with nothing new 2 s. [Benchmarks](.docs/benchmarks.md) compares the models and engines, and says how each number was measured.
 
 ## Privacy
 
 - The index, models and place files stay in `~/Library/Application Support/Pool`, the settings in `~/.config/pool/config.json`. The index holds each photo's details and one vector per photo, never its pixels.
-- `pool` has no account. It goes online to fetch the default model, Pool's own photo category file from Hugging Face (once, pinned by revision and checksum), the place data when you install it, an optional model you install, and to send anonymous usage counts.
-- The usage counts are one small event per command: the command, the options used by name, how it ended and its exit code, how long it took, whether the output went to a terminal, pool's and macOS's versions, the Mac's processor type, a random id and the time of the event, and a random install id. Never a search text, a path, a photo or a name. `pool telemetry` shows exactly what is sent; `pool telemetry disable` or `DO_NOT_TRACK=1` turns it off. [Telemetry](.docs/telemetry.md) lists every field. PoolKit, the SDK, sends nothing.
+- `pool` has no account. It goes online to fetch the default model from Pool's server (once, about 376 MB, each file checked against a checksum built into `pool`), Pool's own photo category file from Hugging Face (once, pinned by revision and checksum), the place data when you install it, an optional model you install, and to send anonymous usage counts.
+- The usage counts are one small event per command: the command, the options used by name, how it ended and its exit code, how long it took, whether the output went to a terminal, pool's and macOS's versions, the Mac's processor type, a random id and the time of the event, and a random install id. Never a search text, a path, a photo or a name. They are on by default, and the first command that records one says so once, on stderr. `pool telemetry` shows exactly what is sent; `pool telemetry disable` or `DO_NOT_TRACK=1` turns it off. [Telemetry](.docs/telemetry.md) lists every field. PoolKit, the SDK, sends nothing.
 - A photo leaves the Mac only for a remote model, describer or decider you chose, after you agreed with `--accept-upload`. A remote model's agreement is saved for its provider's host when you install it, so every photo it indexes from then on goes to that host, the background service's included. No suggested command adds that flag.
 - Provider keys live in a file only you can read, `keys.json` in pool's data folder, never in the settings file. `pool` never asks the Keychain, so macOS never prompts for them.
 

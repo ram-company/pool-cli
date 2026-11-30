@@ -1,0 +1,65 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# Pull requests from forks run this too: it reads the repository and needs no secret.
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Build and test
+    # GitHub's Xcode 27 image has Xcode 27.2, the toolchain the PoolKit binaries are built with (toolchain.txt in that package).
+    runs-on: xcode-27
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
+        with:
+          persist-credentials: false
+
+      - name: Select Xcode 27.2
+        run: |
+          sudo xcode-select --switch /Applications/Xcode_27.2.app
+          swift --version
+
+      # The configuration a release builds, from the committed Package.resolved as a release does; the tests build debug.
+      - name: Build the release binary
+        run: swift build -c release --force-resolved-versions
+
+      - name: Test
+        run: |
+          set -o pipefail
+          swift test --force-resolved-versions 2>&1 | tee "$RUNNER_TEMP/test.log"
+          # A run that tested nothing must fail.
+          grep -Eq "Test run with [1-9][0-9]* tests? in [0-9]+ suites? passed" "$RUNNER_TEMP/test.log"
+
+      - name: Check the installer
+        run: bash Tests/installer-checks.sh
+
+  # A release pushes the cask to the tap only once it is public, too late to learn it is malformed.
+  cask:
+    name: Cask style
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
+        with:
+          persist-credentials: false
+
+      - name: Check the Homebrew cask passes brew style
+        run: |
+          set -euo pipefail
+          eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"
+          mkdir -p "$RUNNER_TEMP/Casks"
+          Release/cask.sh 0.0.0 "$(printf '%064d' 0)" > "$RUNNER_TEMP/Casks/pool.rb"
+          # An absolute path: a bare name would be looked up as an installed cask.
+          HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_ANALYTICS=1 brew style "$RUNNER_TEMP/Casks/pool.rb"

@@ -10,7 +10,7 @@ pool categories
 pool search --category nature --place Bali --limit 20
 ```
 
-Screenshots use a classifier trained on screenshots (Message, Receipt, Music, Article, twitter_post…). Other photos use a small head trained on 9,384 photos labelled by a decision model (People, Selfie, City, Sport, Document, Food, Nature, Product, Art, Animal…): on held-out photos it agrees with the labeller 92.9% of the time, and 95.2% inside albums. Both come with the default model: the classifier from Pool's model manifest, and the head, Pool's own 37 KB file, once from Pool's public Hugging Face repository `poolday/pool-photo-categories`, pinned by revision and checked by SHA-256. If that download fails, `pool index` warns, labels only screenshots, and tries again on its next run. Per album on the held-out photos:
+Screenshots use a classifier trained on screenshots (Message, Receipt, Music, Article, twitter_post…). Other photos use a small head trained on 9,384 photos labelled by a decision model (People, Selfie, City, Sport, Document, Food, Nature, Product, Art, Animal…): on held-out photos it agrees with the labeller 92.9% of the time, and 95.2% inside albums. Both come with the default model: the classifier from Pool's model server, pinned by checksum in the code, and the head, Pool's own 37 KB file, once from Pool's public Hugging Face repository `poolday/pool-photo-categories`, pinned by revision and checked by SHA-256. If that download fails, `pool index` warns, labels only screenshots, and tries again on its next run. Per album on the held-out photos:
 
 | Album | Precision | Recall | Held-out photos |
 |---|---|---|---|

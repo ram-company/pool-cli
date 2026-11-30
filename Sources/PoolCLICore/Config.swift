@@ -271,9 +271,11 @@ struct PoolErrorSearchIndex: SearchIndex {
 /// PoolKit's search over `store`, resolving `--person` with the people code, with its errors as pool prints them.
 public struct Search: Sendable {
     let base: PoolSearchScan.Search<PoolError>
+    let store: PhotoStore
 
     /// An indexer counts when it holds the lock of the index in use (`POOL_DATABASE` or the data folder's).
     public init(store: PhotoStore, embedding: EmbeddingService) {
+        self.store = store
         base = .init(index: PoolErrorSearchIndex(store: store), people: CurrentPeople(store: store), model: embedding.model, backend: embedding) {
             IndexLock.holder(for: PhotoStore.defaultURL) != nil
         }
@@ -281,6 +283,15 @@ public struct Search: Sendable {
 
     public func results(for query: PhotoQuery) async throws(PoolError) -> SearchResults {
         do throws(PoolSearch.SearchError<PoolError>) { return try await base.results(for: query) } catch { throw PoolError(error) }
+    }
+
+    /// The page's results as printed, each with what the index holds to judge it: its category,
+    /// traits, keywords, whether text was read in it, and the piece of that text the words of
+    /// `--words` or `--hybrid` found. One indexed read per page, no model.
+    public func rows(for results: SearchResults, query: PhotoQuery) throws(PoolError) -> [MatchRow] {
+        let words = query.words.sorted() + (query.hybrid ? query.texts : [])
+        let evidence = try fromIndex { () throws(PoolIndex.IndexError) in try store.evidence(ids: results.matches.map(\.photo.id), words: words) }
+        return results.matches.map { MatchRow($0, evidence: evidence[$0.photo.id] ?? PhotoEvidence()) }
     }
 
     package static func normalized(_ vector: [Float]) -> [Float] {

@@ -103,13 +103,6 @@ struct ColorBackend: EmbeddingBackend {
         #expect(again.embedded == 0)
     }
 
-    @Test func readingTextMarksEveryStillRead() async throws {
-        _ = try await indexer.update(sources: [source])
-        let summary = try await indexer.readText(source: source, query: PhotoQuery())
-        #expect((summary.read, summary.withText, summary.unreadable) == (4, 0, 0))
-        #expect(try store.textProgress() == PhotoStore.TextProgress(read: 4, withText: 0))
-    }
-
     @Test func withoutTheScreenshotHeadNothingIsLabelled() async throws {
         _ = try await indexer.update(sources: [source])
         let head = FixedCategoryLabeler(answers: [[1, 0, 0]: label("Food")])
@@ -137,11 +130,13 @@ struct ColorBackend: EmbeddingBackend {
         #expect(try store.records(ids: [located]).first?.place == "Tbilisi, Georgia")
     }
 
-    @Test func readTextIsSavedFromTheReaderItIsHanded() async throws {
+    /// A fake reader, not Vision: a Vision request that fails under load rightly leaves its photo unread.
+    @Test func readTextIsSavedFromTheReaderItIsHandedAndMarksEveryStillRead() async throws {
         let indexer = indexer()
         _ = try await indexer.update(sources: [source])
         let summary = try await indexer.readText(source: source, query: PhotoQuery())
         #expect((summary.read, summary.withText, summary.unreadable) == (4, 1, 0))
+        #expect(try store.textProgress() == PhotoStore.TextProgress(read: 4, withText: 1))
         let red = try #require(try storedIDs()["red.png"])
         #expect(try store.withWords(among: Array(try storedIDs().values)) == [red])
     }

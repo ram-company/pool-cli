@@ -144,6 +144,45 @@ import Testing
         #expect(try await ids { $0.caption = "10_%" }.isEmpty)
     }
 
+    @Test func aMatchCarriesWhatTheIndexHoldsToJudgeItWithoutPoolShow() async throws {
+        var ticket = record("ticket")
+        ticket.keywords = ["travel"]
+        ticket.traits = .edited
+        _ = try store.sync([ticket, record("plain")], source: "a")
+        let rows = try store.rowIDs()
+        try store.saveText([(try #require(rows["ticket"]), "Booking code X7Q9"), (try #require(rows["plain"]), "")])
+        try store.saveCategories([
+            (try #require(rows["ticket"]), PhotoStore.CategoryLabel(category: "Receipt", inPool: true, confidence: 0.9, margin: 0.5, zeroShotCategory: nil)),
+        ], version: "v1")
+        var query = PhotoQuery()
+        query.words = ["booking"]
+        query.allowPartial = true
+        let results = try await search.results(for: query)
+        let document = Output.json(try search.rows(for: results, query: query))
+        #expect(document.contains(#""category":"Receipt","#) && document.contains(#""keywords":["travel"]"#) && document.contains(#""traits":["edited"]"#))
+        #expect(document.contains(#""hasText":true"#) && document.contains(#""textMatch":"Booking code X7Q9""#))
+        // Read and holding no text, nothing in an auto album, no traits: only what is known.
+        query.words = []
+        query.sort = .oldest
+        let plain = try #require(try search.rows(for: try await search.results(for: query), query: query).first { $0.id == "plain" })
+        #expect(Output.json(plain).contains(#""hasText":false"#) && plain.category == nil && plain.traits == nil && plain.textMatch == nil)
+    }
+
+    @Test func aNameIsReportedWithWhatItWasTakenForEvenWhenNothingMatches() async throws {
+        var photo = record("capital")
+        photo.location = Coordinate(latitude: 41.7151, longitude: 44.8271)
+        _ = try store.sync([photo], source: "a")
+        try store.savePlaces([(try #require(try store.photoRows(ids: ["capital"])["capital"]), PlacesTests.place(1, "Tbilisi", population: 1_049_498, 41.6941, 44.8337))])
+        var query = PhotoQuery()
+        query.places = ["Tbilisi"]
+        query.kinds = [.video]
+        query.allowPartial = true
+        let results = try await search.results(for: query)
+        #expect(results.matches.isEmpty && results.resolved.isEmpty)
+        let document = Output.json(SearchDocument(results, rows: []))
+        #expect(document.contains(#""resolvedFilters":[{"asked":"Tbilisi","filter":"--place","means":["Tbilisi, Georgia"]}]"#))
+    }
+
     @Test func aCategoryMatchesOnlyPhotosInItsAlbum() async throws {
         _ = try store.sync([record("in album"), record("unsure")], source: "a")
         let rows = try store.rowIDs()

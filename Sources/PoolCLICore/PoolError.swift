@@ -9,6 +9,7 @@ extension ImageFailure {
         case .timedOut: "image.timed_out"
         case .cancelled: "cancelled"
         case .unreadable: "image.unreadable"
+        case .notAnswering: "source.not_answering"
         }
     }
 
@@ -19,6 +20,8 @@ extension ImageFailure {
         case .timedOut: "Loading it ran out of time; one that is only in iCloud has to download first."
         case .cancelled: "Cancelled."
         case .unreadable(let reason): reason
+        case .notAnswering(let path):
+            "The file \(path) did not open within \(FolderSource.answerLimit.components.seconds) s: most likely macOS is asking at the Mac whether pool may read its folder, and nobody has answered."
         }
     }
 }

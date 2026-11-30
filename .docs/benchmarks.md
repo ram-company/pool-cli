@@ -65,6 +65,58 @@ The best engine also differs by model and by task, so nothing is hard-coded for 
 | A pass with nothing new, which the background service runs on every library change (it no longer loads the model first) | about 45 s | 2 s |
 | Loading thumbnails for indexing, 16 at once (with Full Disk Access; PhotoKit alone without it) | 879 photos/s | 2,219 |
 
+## The first search
+
+A search embeds its text first, and the first search in a new process loads the text model to do it. Measured on 30 November 2026 with the default model's text side on the CPU, as search runs it, six queries one after another in a new test process, three processes each way:
+
+| First query in a new process | Loading and the first query | Each later query |
+|---|---|---|
+| Core ML has the model ready from an earlier process | 0.10, 0.18, 0.11 s | 6 to 19 ms |
+| Core ML prepares it again (the model's folder copied to a path never loaded from, as after an update or once macOS has dropped its cache) | 0.51, 0.48, 0.48 s | 6 ms |
+
+That is the model alone, with its files in memory. A Mac that has sat idle also reads the model and the index from disk: an agent using pool 0.1.2 on a 50,000-photo library measured 0.7 to 2.1 s for the first search after idle and 0.12 to 0.26 s for later ones, which is where the README's numbers come from.
+
+What a match carries to be checked (`category`, `traits`, `keywords`, `hasText`, `textMatch`) is read for the page alone, one indexed read per result and no model. Measured on 30 November 2026 on a generated index of 50,000 photos (3-number vectors, a third with read text, 20,000 in an auto album), 30 results, release build, median of 15:
+
+| Search | Without them | With them |
+|---|---|---|
+| Text | 26.7 ms | 27.2 ms |
+| Text and `--words` (a piece of read text for each result) | 21.8 ms | 22.6 ms |
+
+## Languages
+
+A Russian search ("dog in snow" in Russian) ranked photos far worse than its English translation with the default model, so the text path was checked for a fault on 30 November 2026:
+
+- **Tokens**: the engine's tokenizer gives the same ids as the reference SentencePiece library on the bundled `siglip2_tokenizer.model` for English, Russian, German, Spanish and Turkish text once both take the same canonical form (lower case, ASCII punctuation such as an apostrophe left out), with the end-of-text token added; nothing is cut at 64 tokens for a short search.
+- **Text vectors**: 20 short English captions and their Russian, German and Spanish translations, each embedded by the engine's text encoder. Cosine between a caption and its translation, against the same caption and the 19 other translations:
+
+| Language | Caption and its translation | Lowest pair | Unrelated captions, mean | Unrelated, highest | Translation is the closest English caption |
+|---|---|---|---|---|---|
+| Russian | 0.893 | 0.859 | 0.686 | 0.836 | 20 of 20 |
+| German | 0.921 | 0.842 | 0.691 | 0.829 | 20 of 20 |
+| Spanish | 0.931 | 0.874 | 0.710 | 0.869 | 20 of 20 |
+
+Each translation lands closest to its own English caption, so the text reaches the model whole. What is left is the model: a photo's similarity to text sits around 0.1 to 0.2, where the 0.07 to 0.11 a translation lies from its English caption reorders the results. It is a limit of the model, not a fault to fix: write searches in English, or give the English wording beside the other one.
+
+## Understanding a search
+
+PoolKit can read dates, places, people, kinds and other filters out of a typed search (`PoolSearchGrammar`) and offer them as candidates. The question that decides whether a candidate may ever be applied is whether it hides a photo the person meant. Measured on 30 November 2026 on this Mac with the rules frozen first, then run once on sets nobody tuned them against:
+
+- **The sets**: 300 English, 120 German and 120 Russian searches, written and labelled blind from a written specification (what counts as certain, the date conventions, the names the index knows, a fixed clock and time zone per language). Two labellers labelled each search, and their 13 disagreements were settled by the specification. The labellers were instances of one language model, not people, so agreement (299 of 300, 119 of 120, 116 of 120 on certain filters) overstates what people would reach.
+- **Harmful**: a search with at least one applied filter that hides a photo the labels say was meant, or that takes a describing word out of the text the model ranks by. A filter the rules leave out is not harm: its words stay in the text.
+- **Passthrough**: a search with nothing to read must come back as typed, byte for byte, with no filter.
+- With every certain candidate accepted:
+
+| Set | Searches | Every slot exact | Harmful (95% interval) | One-sided 95% upper bound | Passthrough intact | Suggestions that were meant | Meant filters applied or suggested | Reading time, median / 95th percentile |
+|---|---|---|---|---|---|---|---|---|
+| English | 300 | 94.0% | 0 (0.0 to 1.3%) | 0.89% | 166 of 166 | 57.8% | 96.2% | 0.60 / 0.99 ms |
+| German | 120 | 96.7% | 0 (0.0 to 3.1%) | 2.20% | 63 of 63 | 61.5% | 93.5% | 0.61 / 1.06 ms |
+| Russian | 120 | 94.2% | 0 (0.0 to 3.1%) | 2.20% | 59 of 59 | 59.6% | 94.3% | 0.61 / 0.99 ms |
+
+The regression set (135 searches: dates across New Year and daylight saving, Sunday and Monday weeks, southern seasons, names that are also words or places, negation, quoted text, numbers that are not years, emoji) has 0 harmful, 41 of 41 passthrough intact and 6 of 6 labelled spans exact. `swift test` in `sdk/ios` runs the regression set and the three sets as the gate: zero harmful, passthrough intact, labelled spans exact. The intervals are Wilson intervals.
+
+What this does not show: whether applying the filters ranks the meant photos higher. That needs a labelled photo set with known dates and places, and it has not been measured, so nothing is applied without the person or agent asking. No single kind of filter has the roughly 300 applications a bound below 1% needs on its own (dates come closest, with 147 across all sets).
+
 ## Hybrid search
 
 Does `pool search --hybrid` beat the image model alone? Measured on 18 November 2026 on 454 public screenshots sampled from the intent benchmark, indexed with `siglip2`; Vision found text in 405 of them. Two checks:
@@ -112,6 +164,20 @@ Which photos are re-ordered, measured with `qwen3.5` descriptions alone under th
 |---|---|---|---|
 | 96 of 454 described, a photo without words counts its image rank twice | 72.5% | 83.5% | 0.485 / 0.519 |
 | 96 of 454 described, photos without words keep their place, as shipped | 78.0% | 90.8% | 0.520 / 0.574 |
+
+## What the first run downloads
+
+The first `pool index` fetches these once, before it reads a photo. Sizes are the bytes `pool` checks each file against, pinned in its code.
+
+| What | Size |
+|---|---|
+| SigLIP 2 image encoder | 92.7 MB |
+| SigLIP 2 text encoder and its token table | 283.1 MB |
+| Screenshot classifier | 0.4 MB |
+| **The search model, in all** | **376.2 MB** |
+| Photo category head, from Hugging Face | 37 KB |
+
+`pool places install`, which only runs when asked, adds about 47 MB. An optional model converts on the Mac and fetches its authors' weights, a few GB.
 
 ## Photos that are only in iCloud
 

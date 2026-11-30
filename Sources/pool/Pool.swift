@@ -235,7 +235,7 @@ struct PhotoFilters: ParsableArguments {
     @Option(help: ArgumentHelp("Videos at least this long.", valueName: "seconds")) var minDuration: Double?
     @Option(help: ArgumentHelp("Videos at most this long.", valueName: "seconds")) var maxDuration: Double?
     @Option(help: ArgumentHelp("The photo's shape.", valueName: "landscape|portrait|square")) var orientation: String?
-    @Option(help: ArgumentHelp("photo, video, live, screenshot or screen-recording, comma separated.", valueName: "kind,…")) var kind: String?
+    @Option(help: ArgumentHelp("photo, video, live, screenshot or screen-recording, comma separated. A result's `kind` is its media type (photo, live, video): a screenshot is a photo with `screenshot: true`, a screen recording a video with the `screen-recording` trait.", valueName: "kind,…")) var kind: String?
     @Option(help: ArgumentHelp("Only photos from this source: `photos` or a folder path, as `pool sources` lists them. Repeatable.", valueName: "photos|folder")) var source: [String] = []
 
     func apply(to query: inout PhotoQuery) throws(PoolError) {
@@ -328,7 +328,7 @@ struct RegionOptions: ParsableArguments {
 
 /// How matches are ranked and cut: only a search ranks.
 struct RankingOptions: ParsableArguments {
-    @Option(help: ArgumentHelp("Drop matches scoring below this. Scores run low (about 0 to 0.2) and where matches stop differs by text, so look at results first.", valueName: "score"))
+    @Option(help: ArgumentHelp("Drop matches scoring below this, on `pool similar` too. A photo against text scores low (about 0 to 0.2) and against another photo high (about 0.5 to 1), and where matches stop differs by text, so look at results first.", valueName: "score"))
     var minScore: Double?
 
     @Option(name: .customLong("not"), help: ArgumentHelp("Leave out photos closer to this text than to the search, e.g. --not \"a selfie\". Repeatable.", valueName: "text"))
@@ -337,7 +337,7 @@ struct RankingOptions: ParsableArguments {
     @Flag(help: "Fold near-duplicates (bursts, retakes) so every result differs.")
     var distinct = false
 
-    @Flag(help: "Rank by the text in the photos (`pool index --read-text`) as well as the image model.")
+    @Flag(help: "Rank by the text in the photos (`pool index --read-text`) as well as the image model. Photos with words are then ordered by `fusion`; `score` stays the image's similarity, so scores are not in order.")
     var hybrid = false
 
     @Option(help: ArgumentHelp("The order of results.", valueName: "relevance|newest|oldest"))
@@ -369,6 +369,15 @@ struct PageOptions: ParsableArguments {
 
     @Option(help: ArgumentHelp("Skip this many.", valueName: "n"))
     var offset = 0
+
+    /// The page of a listing that reads everything it lists, and the command for the next page when one is left.
+    func page<Item>(of all: [Item], _ noun: String) throws(PoolError) -> (items: [Item], next: [Next]) {
+        guard (1...10_000).contains(limit) else { throw .query(.limitOutOfRange(limit)) }
+        guard offset >= 0 else { throw .query(.invalidArgument("--offset cannot be negative.")) }
+        let items = Array(all.dropFirst(offset).prefix(limit))
+        guard offset + items.count < all.count else { return (items, []) }
+        return (items, [Next(Argv.rerun(setting: "--offset", to: "\(offset + items.count)"), why: "The next page of \(all.count) \(noun).")])
+    }
 }
 
 /// Everything a search takes besides its text.
@@ -514,10 +523,12 @@ func printFailure(_ error: PoolError, next extra: [Next] = []) {
 }
 
 /// A listing in the format asked: one document, one item a line, one id a line, or the command's own table.
+/// `more` is the next page of a listing `PageOptions.page(of:_:)` cut.
 func printList<Item: Encodable>(
-    _ schema: String, _ items: [Item], totalCount: Int? = nil, extra: (any Encodable)? = nil, next: [Next] = [], format: Format,
-    id: (Item) -> String, table: () -> Void,
+    _ schema: String, _ items: [Item], totalCount: Int? = nil, extra: (any Encodable)? = nil, next: [Next] = [], more: [Next] = [],
+    format: Format, id: (Item) -> String, table: () -> Void,
 ) {
+    let next = next + more
     switch format {
     case .json:
         if let extra {
@@ -527,18 +538,24 @@ func printList<Item: Encodable>(
         }
     case .ndjson: for item in items { print(Output.json(item)) }
     case .ids: for item in items { print(id(item)) }
-    case .table: table()
+    case .table:
+        table()
+        // The command's own table says its other steps; a page cut short must say so too.
+        printNext(more)
     }
 }
 
 /// `--place` names that were taken to mean another spelling or several places, for a listing's document.
 struct Resolved: Encodable {
     let resolved: [ResolvedPlaceRow]?
+    /// What every name a filter was given was taken for.
+    let resolvedFilters: [ResolvedFilterRow]?
     /// A filter whose opt-in job has not read every photo the listing counts from.
     let filterCoverage: [FilterCoverageRow]?
 
-    init(_ places: [ResolvedPlace], coverage: [FilterCoverage] = []) {
-        resolved = places.isEmpty ? nil : places.map(ResolvedPlaceRow.init)
+    init(_ query: PhotoQuery, coverage: [FilterCoverage] = []) {
+        resolved = query.resolvedPlaces.isEmpty ? nil : query.resolvedPlaces.map(ResolvedPlaceRow.init)
+        resolvedFilters = query.resolvedFilters.isEmpty ? nil : query.resolvedFilters.map(ResolvedFilterRow.init)
         filterCoverage = coverage.isEmpty ? nil : coverage.map(FilterCoverageRow.init)
     }
 }
@@ -556,17 +573,25 @@ func printResolved(_ places: [ResolvedPlace]) {
     }
 }
 
+func printResolvedFilters(_ filters: [ResolvedFilter]) {
+    for filter in filters.map(ResolvedFilterRow.init) {
+        let means = filter.means.isEmpty ? "nothing the index holds" : filter.means.joined(separator: "; ")
+        printError("note: \(filter.filter) \(Output.terminalSafe(filter.asked)) was taken for \(Output.terminalSafe(means))\n")
+    }
+}
+
 func makeStore(model id: String? = nil) throws(PoolError) -> (PhotoStore, EmbeddingService) {
     let embedding = EmbeddingService(model: try ModelOption.resolve(id))
     return (try fromIndex { () throws(IndexError) in try PhotoStore(signature: embedding.signature, people: macInternals.config.people) }, embedding)
 }
 
-func printMatches(_ results: SearchResults, offset: Int = 0, format: Format) {
-    let rows = results.matches.map(MatchRow.init)
+/// `rows` are the results as printed, by default without what the index holds beside them.
+func printMatches(_ results: SearchResults, rows: [MatchRow]? = nil, offset: Int = 0, format: Format) {
+    let rows = rows ?? results.matches.map { MatchRow($0) }
     var next = [Next]()
     let shown = offset + rows.count
-    // A text or similarity search ranks every photo that passes the filters; only filters make a match set.
-    let ranked = rows.contains { $0.score != nil }
+    let document = SearchDocument(results, rows: rows)
+    let ranked = document.ranked
     if !rows.isEmpty, results.hasMore {
         next.append(Next(
             Argv.rerun(setting: "--offset", to: "\(shown)"),
@@ -577,15 +602,7 @@ func printMatches(_ results: SearchResults, offset: Int = 0, format: Format) {
     }
     switch format {
     case .json:
-        struct Data: Encodable {
-            let matches: [MatchRow]; let totalCount: Int; let ranked: Bool; let coverage: IndexProgress; let partial: Bool
-            let filterCoverage: [FilterCoverageRow]?; let resolved: [ResolvedPlaceRow]?
-        }
-        print(Output.envelope("pool.search/1", Data(
-            matches: rows, totalCount: results.totalCount, ranked: ranked, coverage: results.coverage, partial: results.partial,
-            filterCoverage: results.filterCoverage.isEmpty ? nil : results.filterCoverage.map(FilterCoverageRow.init),
-            resolved: results.resolved.isEmpty ? nil : results.resolved.map(ResolvedPlaceRow.init),
-        ), next: next))
+        print(Output.envelope("pool.search/1", document, next: next))
     case .ndjson:
         for row in rows { print(Output.json(row)) }
     case .ids:
@@ -597,6 +614,8 @@ func printMatches(_ results: SearchResults, offset: Int = 0, format: Format) {
         printError("\(count)\(note)\n")
         printCoverage(results.filterCoverage)
         printResolved(results.resolved)
+        // With nothing found, what each name was taken for says whether the name or the photos are missing.
+        if rows.isEmpty { printResolvedFilters(results.resolvedFilters) }
         printNext(next)
     }
 }

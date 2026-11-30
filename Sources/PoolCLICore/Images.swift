@@ -111,17 +111,32 @@ public enum Images: Sendable {
     static let exportsAtOnce = 8
 
     /// A JPEG of each photo, a video by its poster frame. A photo that cannot be loaded is reported and
-    /// the rest go on; an export that wrote nothing throws with the reasons.
+    /// the rest go on; an export that wrote nothing throws with the reasons. With `onThisMacOnly`, a
+    /// photo only in iCloud is reported as `image.not_on_this_mac` instead of downloaded.
     public static func export(
         ids: [String],
         store: PhotoStore,
         to directory: URL,
         longSide: Int,
+        onThisMacOnly: Bool = false,
         progress: @Sendable (Int, Int) -> Void = { _, _ in },
     ) async throws(PoolError) -> Export {
         let records = try fromIndex { () throws(IndexError) in try store.records(ids: ids) }
         let missing = Set(ids).subtracting(records.map(\.id))
         guard missing.isEmpty else { throw .notFound(Array(missing).sorted()) }
+        return try await export(
+            records, sources: try resolveSources(for: records), to: directory, longSide: longSide, onThisMacOnly: onThisMacOnly, progress: progress,
+        )
+    }
+
+    static func export(
+        _ records: [PhotoRecord],
+        sources: [String: any AssetSource],
+        to directory: URL,
+        longSide: Int,
+        onThisMacOnly: Bool,
+        progress: @Sendable (Int, Int) -> Void,
+    ) async throws(PoolError) -> Export {
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         } catch {
@@ -129,7 +144,6 @@ public enum Images: Sendable {
         }
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyy-MM-dd_HHmmss"
-        let sources = try resolveSources(for: records)
         let write: (CGImage, PhotoRecord) throws(PoolError) -> Export.File = { image, record throws(PoolError) in
             let stem = record.creationDate.map(formatter.string(from:)) ?? "undated"
             // PhotoKit ids are `UUID/L0/001`: the UUID is the unique part. Files keep their own name.
@@ -151,19 +165,13 @@ public enum Images: Sendable {
         var files = [(index: Int, file: Export.File)](), failed = [(index: Int, failure: Export.Failure)]()
         let stopped: PoolError? = await withTaskGroup(of: (Int, Result<CGImage, ImageFailure>).self) { group in
             var waiting = records.enumerated().makeIterator()
-            let start: (inout TaskGroup<(Int, Result<CGImage, ImageFailure>)>) -> Void = { group in
+            func startNext() {
                 guard let (index, record) = waiting.next() else { return }
                 let source = sources[record.source]
-                group.addTask {
-                    do throws(ImageFailure) {
-                        guard let source else { throw .missing }
-                        return (index, .success(try await source.image(for: record, longSide: CGFloat(longSide))))
-                    } catch {
-                        return (index, .failure(error))
-                    }
-                }
+                // Swift 6.4.2 -O gave every task index 0 when this typed `do`/`catch` sat inside the task (POOL-2092).
+                group.addTask { (index, await image(of: record, from: source, longSide: CGFloat(longSide), onThisMacOnly: onThisMacOnly)) }
             }
-            for _ in 0..<exportsAtOnce { start(&group) }
+            for _ in 0..<exportsAtOnce { startNext() }
             for await (index, result) in group {
                 var cancelled = Task.isCancelled
                 if case .failure(.cancelled) = result { cancelled = true }
@@ -183,7 +191,7 @@ public enum Images: Sendable {
                     }
                 }
                 progress(files.count + failed.count, records.count)
-                start(&group)
+                startNext()
             }
             return Task.isCancelled ? .cancelled : nil
         }
@@ -191,8 +199,27 @@ public enum Images: Sendable {
         let export = Export(
             files: files.sorted { $0.index < $1.index }.map(\.file), failed: failed.sorted { $0.index < $1.index }.map(\.failure),
         )
-        guard export.failed.isEmpty || !export.files.isEmpty else { throw .io(summary(of: export.failed)) }
+        guard export.failed.isEmpty || !export.files.isEmpty else {
+            if let stuck = export.failed.first(where: { $0.code == "source.not_answering" }), export.failed.allSatisfy({ $0.code == stuck.code }) {
+                throw .notAnswering(URL(filePath: stuck.id).deletingLastPathComponent().path)
+            }
+            throw .io(summary(of: export.failed))
+        }
         return export
+    }
+
+    /// With `onThisMacOnly`, what this Mac holds: nothing is fetched from a remote store.
+    private static func image(
+        of record: PhotoRecord, from source: (any AssetSource)?, longSide: CGFloat, onThisMacOnly: Bool,
+    ) async -> Result<CGImage, ImageFailure> {
+        guard let source else { return .failure(.missing) }
+        do throws(ImageFailure) {
+            return .success(onThisMacOnly
+                ? try await source.onDeviceImage(for: record, longSide: longSide)
+                : try await source.image(for: record, longSide: longSide))
+        } catch {
+            return .failure(error)
+        }
     }
 
     /// One sentence for an export that wrote nothing: each reason once, with how many photos it stopped.

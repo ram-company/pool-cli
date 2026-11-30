@@ -29,19 +29,21 @@ struct ModelsCommand: AsyncParsableCommand {
 
     struct List: AsyncParsableCommand {
         static let configuration = CommandConfiguration(abstract: "Every model, which are installed, and which is active.")
+        @OptionGroup var page: PageOptions
         @OptionGroup var output: OutputOptions
 
         func run() async throws {
             let format = output.resolved
-            try await runCommand(format: format) { () throws(PoolError) in
+            try await runCommand(format: format) { [page] () throws(PoolError) in
                 let (store, _) = try makeStore()
                 let active = try SearchModel.active
-                let rows = try SearchModel.all.map { model throws(PoolError) in
+                let (models, more) = try page.page(of: SearchModel.all, "models")
+                let rows = try models.map { model throws(PoolError) in
                     Row(id: model.id, name: model.name, summary: model.summary, license: model.license, licenseURL: model.licenseURL,
                         runs: model.remote?.provider ?? "this Mac", uploadsPhotos: model.remote != nil, installed: model.isInstalled, active: model == active, photos: try fromIndex { () throws(IndexError) in try store.vectorCount(signature: model.signature) })
                 }
                 // No next: switching models, installing one and indexing with one are all the person's call.
-                printList("pool.models/1", rows, format: format, id: \.id) {
+                printList("pool.models/1", rows, totalCount: SearchModel.all.count, more: more, format: format, id: \.id) {
                     let width = rows.map(\.id.count).max() ?? 0
                     for row in rows {
                         let mark = row.active ? "*" : " "

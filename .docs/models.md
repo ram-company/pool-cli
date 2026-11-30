@@ -1,6 +1,6 @@
 # Models
 
-`pool` turns photos and search text into vectors with one model at a time. SigLIP 2 B/16, in Pool's Core ML export, is the default and installs itself on the first `pool index`, together with Pool's photo category head (a 37 KB file from Hugging Face, pinned by revision and checksum). [Benchmarks](benchmarks.md#which-model) compares it with the others.
+`pool` turns photos and search text into vectors with one model at a time. SigLIP 2 B/16, in Pool's Core ML export, is the default and installs itself on the first `pool index` (about 376 MB from Pool's server, each file checked against a checksum pinned in the code, so a file changed on the server is refused), together with Pool's photo category head (a 37 KB file from Hugging Face, pinned by revision and checksum). [Benchmarks](benchmarks.md#which-model) compares it with the others.
 
 ```bash
 pool models

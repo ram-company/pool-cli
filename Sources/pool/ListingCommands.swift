@@ -26,7 +26,7 @@ struct EventsCommand: AsyncParsableCommand {
             if query.offset + events.count < totalCount {
                 next.append(Next(Argv.rerun(setting: "--offset", to: "\(query.offset + events.count)"), why: "The next page of \(totalCount) events."))
             }
-            printList("pool.events/1", events, totalCount: totalCount, extra: Resolved(query.resolvedPlaces, coverage: coverage), next: next, format: format, id: { "\($0.id)" }) {
+            printList("pool.events/1", events, totalCount: totalCount, extra: Resolved(query, coverage: coverage), next: next, format: format, id: { "\($0.id)" }) {
                 let formatter = DateFormatter()
                 formatter.dateFormat = "yyyy-MM-dd HH:mm"
                 for event in events {
@@ -117,7 +117,7 @@ struct PlacesCommand: AsyncParsableCommand {
         if query.offset + places.count < totalCount {
             next.append(Next(Argv.rerun(setting: "--offset", to: "\(query.offset + places.count)"), why: "The next page of \(totalCount) places."))
         }
-        printList("pool.places/1", places, totalCount: totalCount, extra: Resolved(query.resolvedPlaces, coverage: coverage), next: next, format: format, id: line) {
+        printList("pool.places/1", places, totalCount: totalCount, extra: Resolved(query, coverage: coverage), next: next, format: format, id: line) {
             for place in places {
                 print("\(String(place.count).padding(toLength: 7, withPad: " ", startingAt: 0))\(Output.terminalSafe(line(place)))")
             }

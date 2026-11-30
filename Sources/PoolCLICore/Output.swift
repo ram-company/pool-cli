@@ -186,17 +186,65 @@ public struct ResolvedPlaceRow: Sendable, Hashable, Encodable {
     }
 }
 
+/// `data` of `pool.search/1`.
+public struct SearchDocument: Sendable, Encodable {
+    public let matches: [MatchRow]
+    public let totalCount: Int
+    /// A text or similarity search ranks every photo that passes the filters; only filters make a match set.
+    public let ranked: Bool
+    public let coverage: IndexProgress
+    public let partial: Bool
+    public let filterCoverage: [FilterCoverageRow]?
+    public let resolved: [ResolvedPlaceRow]?
+    public let resolvedFilters: [ResolvedFilterRow]?
+
+    public init(_ results: SearchResults, rows: [MatchRow]) {
+        matches = rows
+        totalCount = results.totalCount
+        ranked = rows.contains { $0.score != nil }
+        coverage = results.coverage
+        partial = results.partial
+        filterCoverage = results.filterCoverage.isEmpty ? nil : results.filterCoverage.map(FilterCoverageRow.init)
+        resolved = results.resolved.isEmpty ? nil : results.resolved.map(ResolvedPlaceRow.init)
+        resolvedFilters = results.resolvedFilters.isEmpty ? nil : results.resolvedFilters.map(ResolvedFilterRow.init)
+    }
+}
+
+/// What a filter's name was taken for, as `data.resolvedFilters` lists it: every `--place`,
+/// `--person`, `--album` and `--category` name, whether or not any photo matched.
+public struct ResolvedFilterRow: Sendable, Hashable, Encodable {
+    /// The option as typed.
+    public var filter: String
+    public var asked: String
+    /// Places as `pool places` prints them, the person's name, album titles, or the category.
+    public var means: [String]
+    /// The person's id, or each album's.
+    public var ids: [String]?
+
+    public init(_ resolved: ResolvedFilter) {
+        filter = "--" + resolved.filter.rawValue
+        asked = resolved.asked
+        means = resolved.means
+        ids = resolved.ids
+    }
+}
+
 public struct MatchRow: Sendable, Hashable, Codable {
     public var id: String
     public var date: Date?
     /// The same moment on this Mac's clock, which is what `--from` and `--to` compare with.
     public var localDate: String?
+    /// The media type: photo, live or video. A screenshot is a photo with `screenshot`, and a screen
+    /// recording a video with the `screen-recording` trait: what `--kind` means by those two.
     public var kind: String
     /// Seconds, for videos and Live Photos.
     public var duration: Double?
     public var latitude: Double?
     public var longitude: Double?
+    /// Similarity to the search text or photo; with `--hybrid`, still the image's.
     public var score: Double?
+    /// With `--hybrid`, the fused value that ordered this photo among the photos with words.
+    public var fusion: Double?
     public var area: Int?
     public var areaName: String?
     public var meters: Double?
@@ -208,8 +256,16 @@ public struct MatchRow: Sendable, Hashable, Codable {
     public var event: Int64?
     /// "Tbilisi, Georgia".
     public var place: String?
+    /// What the index holds that helps judge a search result without `pool show`; left out when empty.
+    public var category: String?
+    public var traits: [String]?
+    public var keywords: [String]?
+    /// Whether text was read in it; left out until `pool index --read-text` has looked.
+    public var hasText: Bool?
+    /// With `--words` or `--hybrid`, the piece of its read text that holds the words asked about.
+    public var textMatch: String?
 
-    public init(_ match: Match) {
+    public init(_ match: Match, evidence: PhotoEvidence? = nil) {
         id = match.photo.id
         date = match.photo.creationDate
         localDate = match.photo.creationDate?.formatted(Date.ISO8601FormatStyle(timeZone: .current).timeZoneSeparator(.colon))
@@ -218,6 +274,7 @@ public struct MatchRow: Sendable, Hashable, Codable {
         latitude = match.photo.location?.latitude
         longitude = match.photo.location?.longitude
         score = match.score.map { ($0 * 10_000).rounded() / 10_000 }
+        fusion = match.fusion.map { ($0 * 1_000_000).rounded() / 1_000_000 }
         area = match.area?.index
         areaName = match.area?.name
         meters = match.area?.meters
@@ -226,6 +283,13 @@ public struct MatchRow: Sendable, Hashable, Codable {
         screenshot = match.photo.isScreenshot
         event = match.photo.event
         place = match.photo.place
+        if let evidence {
+            category = evidence.category
+            traits = match.photo.traits.labels.isEmpty ? nil : match.photo.traits.labels
+            keywords = match.photo.keywords.isEmpty ? nil : match.photo.keywords
+            hasText = evidence.hasText
+            textMatch = evidence.textMatch
+        }
     }
 
     public init(_ record: PhotoRecord) {

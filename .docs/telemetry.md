@@ -2,6 +2,14 @@
 
 `pool` records anonymous usage counts, so we can see which commands are used and where they fail. It is on by default and one command turns it off. The SDK, PoolKit, sends nothing.
 
+The first command that records an event prints this once on stderr, as it ends and before the event is kept:
+
+```text
+pool records anonymous usage counts: the command, its options by name and how it ended, never a search text, a path or a name. `pool telemetry` shows what is sent; `pool telemetry disable` or DO_NOT_TRACK=1 turns it off. This notice is shown once.
+```
+
+It never goes to stdout or into a JSON document, and it is not printed where nothing is recorded (telemetry turned off, `DO_NOT_TRACK`, a CI run, a build that was not installed). After `pool telemetry disable` and `enable`, it is shown again. The install script and the Homebrew cask's caveats say the same at install time.
+
 ```bash
 pool telemetry            # on or off, and exactly what is waiting to be sent
 pool telemetry disable    # off, and forgets the install id and what was waiting

@@ -4,13 +4,14 @@ set -euo pipefail
 pool="$1"
 work="$2"
 
-# Seconds per call. With each call's 10 s of grace these sum to 1,530 s, which must stay under the
+# Seconds per call. With each call's 10 s of grace these sum to 1,570 s, which must stay under the
 # end-to-end step's timeout-minutes in .github/workflows/sdk-cli.yml (27 min, 1,620 s), so the script names the hang.
 images_deadline=120
 version_deadline=30
 sources_deadline=30
 index_deadline=900
 search_deadline=120
+export_deadline=30
 doctor_deadline=60
 change_deadline=30
 telemetry_deadline=60
@@ -106,6 +107,16 @@ check index "d['data']['index']['progress']['embedded'] == d['data']['index']['p
 run_pool "$search_deadline" search search "a red circle" --limit 3
 check search "len(d['data']['matches']) > 0" "pool search returned no matches"
 check search "d['data']['matches'][0]['id'].endswith('/red-circle.png')" "the best match for a red circle is not red-circle.png"
+
+# Each copy is named and reported for its own photo, in the order asked: an optimized build once gave every one the first id.
+exported=()
+while IFS= read -r id; do exported+=("$id"); done < <(python3 -c "import json, sys; print('\n'.join(m['id'] for m in reversed(json.load(open(sys.argv[1]))['data']['matches'])))" "$out/search.json")
+[[ "${#exported[@]}" -eq 3 ]] || fail "the search for a red circle did not give three photos to export"
+run_pool "$export_deadline" export export "${exported[@]}" --out "$work/exported" --no-icloud
+check export "d['schema'] == 'pool.export/1' and not d['data']['failed']" "pool export failed on a photo on this Mac"
+check export "[f['id'] for f in d['data']['files']] == $(python3 -c "import json, sys; print(json.dumps(sys.argv[1:]))" "${exported[@]}")" "pool export did not report each photo under its own id, in the order asked"
+check export "all(f['path'].endswith('_' + f['id'].rsplit('/', 1)[-1].rsplit('.', 1)[0] + '.jpg') for f in d['data']['files'])" "pool export did not name each copy after its own photo"
+check export "len({open(f['path'], 'rb').read() for f in d['data']['files']}) == 3" "pool export wrote the same picture for different photos"
 
 # What telemetry would record for a search, printed and never kept: the command, the names of its
 # options and how it ended. Nothing typed may be in it: not the text, a value, a name, a place or a path.

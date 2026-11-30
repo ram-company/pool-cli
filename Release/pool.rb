@@ -31,9 +31,14 @@ cask "pool" do
       ]
 
   caveats <<~EOS
-    Allow Photos access once, then build the index:
+    Allow Photos access once, build the index (the first run downloads the
+    model, about 376 MB; after it, search works with --partial), then search:
       pool permissions request
       pool index
+      pool search "a dog on a beach"
+
+    pool records anonymous usage counts. `pool telemetry` shows what is sent;
+    `pool telemetry disable` or DO_NOT_TRACK=1 turns it off.
 
     After an upgrade, a background indexer you installed keeps running the old
     copy until you run `pool service install` again.
