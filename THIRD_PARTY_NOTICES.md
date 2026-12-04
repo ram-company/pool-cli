@@ -21,7 +21,7 @@ PoolKit's `Engine/Sentencepiece/Sentencepiece.xcframework`, linked into `pool`, 
 
 #### swift-sentencepiece
 
-<!-- file:begin ../ios/Engine/Sentencepiece/LICENSE.md -->
+<!-- file:begin .build/checkouts/pool-kit/Engine/Sentencepiece/LICENSE.md -->
 ````text
 MIT License
 
@@ -49,7 +49,7 @@ SOFTWARE.
 
 #### SentencePiece
 
-<!-- file:begin ../ios/Engine/Sentencepiece/upstream/sentencepiece-LICENSE -->
+<!-- file:begin .build/checkouts/pool-kit/Engine/Sentencepiece/upstream/sentencepiece-LICENSE -->
 ````text
 
                                  Apache License
@@ -258,7 +258,7 @@ SOFTWARE.
 
 #### Protocol Buffers
 
-<!-- file:begin ../ios/Engine/Sentencepiece/upstream/protobuf-lite-LICENSE -->
+<!-- file:begin .build/checkouts/pool-kit/Engine/Sentencepiece/upstream/protobuf-lite-LICENSE -->
 ````text
 Copyright 2008 Google Inc.  All rights reserved.
 
@@ -297,7 +297,7 @@ support library is itself covered by the above license.
 
 #### Abseil
 
-<!-- file:begin ../ios/Engine/Sentencepiece/upstream/absl-LICENSE -->
+<!-- file:begin .build/checkouts/pool-kit/Engine/Sentencepiece/upstream/absl-LICENSE -->
 ````text
 
                                  Apache License
@@ -506,7 +506,7 @@ support library is itself covered by the above license.
 
 #### Darts-clone
 
-<!-- file:begin ../ios/Engine/Sentencepiece/upstream/darts_clone-LICENSE -->
+<!-- file:begin .build/checkouts/pool-kit/Engine/Sentencepiece/upstream/darts_clone-LICENSE -->
 ````text
 Copyright (c) 2008-2011, Susumu Yata
 All rights reserved.
@@ -523,7 +523,7 @@ THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND 
 
 #### esaxx
 
-<!-- file:begin ../ios/Engine/Sentencepiece/upstream/esaxx-LICENSE -->
+<!-- file:begin .build/checkouts/pool-kit/Engine/Sentencepiece/upstream/esaxx-LICENSE -->
 ````text
 This is the esaxx copyright.
 

@@ -113,7 +113,7 @@ PoolKit can read dates, places, people, kinds and other filters out of a typed s
 | German | 120 | 96.7% | 0 (0.0 to 3.1%) | 2.20% | 63 of 63 | 61.5% | 93.5% | 0.61 / 1.06 ms |
 | Russian | 120 | 94.2% | 0 (0.0 to 3.1%) | 2.20% | 59 of 59 | 59.6% | 94.3% | 0.61 / 0.99 ms |
 
-The regression set (135 searches: dates across New Year and daylight saving, Sunday and Monday weeks, southern seasons, names that are also words or places, negation, quoted text, numbers that are not years, emoji) has 0 harmful, 41 of 41 passthrough intact and 6 of 6 labelled spans exact. `swift test` in `sdk/ios` runs the regression set and the three sets as the gate: zero harmful, passthrough intact, labelled spans exact. The intervals are Wilson intervals.
+The regression set (135 searches: dates across New Year and daylight saving, Sunday and Monday weeks, southern seasons, names that are also words or places, negation, quoted text, numbers that are not years, emoji) has 0 harmful, 41 of 41 passthrough intact and 6 of 6 labelled spans exact. `swift test` in PoolKit's package runs the regression set and the three sets as the gate: zero harmful, passthrough intact, labelled spans exact. The intervals are Wilson intervals.
 
 What this does not show: whether applying the filters ranks the meant photos higher. That needs a labelled photo set with known dates and places, and it has not been measured, so nothing is applied without the person or agent asking. No single kind of filter has the roughly 300 applications a bound below 1% needs on its own (dates come closest, with 147 across all sets).
 

@@ -1,30 +1,21 @@
 // swift-tools-version: 6.2
 
-import Foundation
 import PackageDescription
 
-/// PoolKit and the platform package build from source: from `../ios` and `../spi` where they stand, else from
-/// their repositories, PoolKit at this exact version and the platform package at this exact commit. SwiftPM
-/// refuses a version of a package that takes a dependency by commit, as the platform package takes SwiftMacros.
-/// The platform package names the PoolKit it takes itself, from a version up to the next minor one: raise both together.
+/// PoolKit and the platform package build from the source in their repositories, PoolKit at this exact version and
+/// the platform package at this exact commit. SwiftPM refuses a version of a package that takes a dependency by
+/// commit, as the platform package takes SwiftMacros. The platform package names the PoolKit it takes itself, from
+/// a version up to the next minor one: raise both together.
 let poolKitVersion: Version = "0.4.1"
 let platformRevision = "8c78ed239bfebc52da1d31e4574fef9e9ab8027c"
-let kitBeside = FileManager.default.fileExists(atPath: Context.packageDirectory + "/../ios/Engine/SearchEngineKit/Sources")
-let platformBeside = FileManager.default.fileExists(atPath: Context.packageDirectory + "/../spi/Package.swift")
 
-let poolKit: [Package.Dependency] = [
-    kitBeside ? .package(path: "../ios") : .package(url: "https://github.com/ram-company/pool-kit", exact: poolKitVersion),
-    platformBeside ? .package(path: "../spi") : .package(url: "https://github.com/ram-company/pool-kit-spi", revision: platformRevision),
-]
-
-/// A path dependency is named after its folder.
 func kit(_ product: String) -> Target.Dependency {
-    .product(name: product, package: kitBeside ? "ios" : "pool-kit")
+    .product(name: product, package: "pool-kit")
 }
 
 /// The interfaces macOS does not document, apart so a host that must not link them never does.
 func spi(_ product: String) -> Target.Dependency {
-    .product(name: product, package: platformBeside ? "spi" : "pool-kit-spi")
+    .product(name: product, package: "pool-kit-spi")
 }
 
 let strict: [SwiftSetting] = [
@@ -46,7 +37,9 @@ let package = Package(
     products: [
         .executable(name: "pool", targets: ["pool"]),
     ],
-    dependencies: poolKit + [
+    dependencies: [
+        .package(url: "https://github.com/ram-company/pool-kit", exact: poolKitVersion),
+        .package(url: "https://github.com/ram-company/pool-kit-spi", revision: platformRevision),
         .package(url: "https://github.com/apple/swift-async-algorithms", from: "1.1.5"),
         // The command-line parser. Kept out of PoolKit so apps that embed it never resolve it.
         .package(url: "https://github.com/apple/swift-argument-parser", from: "1.6.0"),
