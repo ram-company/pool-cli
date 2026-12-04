@@ -1,0 +1,242 @@
+name: release
+
+# Builds, signs, notarizes and publishes the version main names, with its Homebrew cask. Started by hand, from main only.
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  TAP_REPOSITORY: ram-company/homebrew-tap
+  SIGNING_IDENTITY: "Developer ID Application: Random Access Memories Co. (4L59AVMD95)"
+
+jobs:
+  release:
+    name: Release
+    # The signing certificate, the notarization key and the tap's token live in this environment, which names the branches that may use them.
+    environment: pool-cli-release
+    # A fresh GitHub-hosted Mac signs the release, with the Xcode CI tests with.
+    runs-on: xcode-27
+    timeout-minutes: 90
+    permissions:
+      # Creates the release and its tag in this repository.
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
+        with:
+          persist-credentials: false
+
+      - name: Select Xcode 27.2
+        run: |
+          sudo xcode-select --switch /Applications/Xcode_27.2.app
+          swift --version
+
+      - name: Read the version and its notes
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF" != "refs/heads/main" ]]; then
+            echo "::error::A release is built from main only, not $GITHUB_REF_NAME."
+            exit 1
+          fi
+          version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Sources/pool/Info.plist)"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          # Fails early for a published release: people and the cask hold its checksum. Raise
+          # CFBundleShortVersionString in Sources/pool/Info.plist for the next one.
+          Release/release-state.sh "$GITHUB_REPOSITORY" "v$version"
+          Release/notes.sh CHANGELOG.md "$version" > "$RUNNER_TEMP/notes.md"
+          for name in poolKitVersion platformRevision; do
+            pinned="$(sed -nE "s/^let $name(: Version)? = \"([^\"]+)\"\$/\2/p" Package.swift)"
+            [[ -n "$pinned" ]] || { echo "::error::Package.swift names no $name."; exit 1; }
+            echo "$name=$pinned" >> "$GITHUB_OUTPUT"
+          done
+
+      - name: Build and test against PoolKit's pins
+        env:
+          POOL_KIT_VERSION: ${{ steps.version.outputs.poolKitVersion }}
+          PLATFORM_REVISION: ${{ steps.version.outputs.platformRevision }}
+        run: |
+          set -euo pipefail
+          # The tagged Package.resolved must be the one the build used: it may not resolve anything else.
+          swift build -c release --force-resolved-versions
+          for pin in "pool-kit $POOL_KIT_VERSION" "pool-kit-spi $PLATFORM_REVISION"; do
+            read -r identity expected <<< "$pin"
+            resolved="$(jq -r --arg identity "$identity" '.pins[] | select(.identity == $identity) | .state.version // .state.revision' Package.resolved)"
+            if [[ "$resolved" != "$expected" ]]; then
+              echo "::error::The build did not resolve $identity $expected."
+              exit 1
+            fi
+          done
+          swift test --force-resolved-versions 2>&1 | tee "$RUNNER_TEMP/test.log"
+          grep -Eq "Test run with [1-9][0-9]* tests? in [0-9]+ suites? passed" "$RUNNER_TEMP/test.log"
+          git diff --exit-code || { echo "::error::Building changed the checkout; the tag would not hold what was built."; exit 1; }
+
+      - name: Install the Developer ID certificate
+        env:
+          CERTIFICATE_BASE64: ${{ secrets.DEVELOPER_ID_CERTIFICATE_BASE64 }}
+          P12_PASSWORD: ${{ secrets.DEVELOPER_ID_P12_PASSWORD }}
+        run: |
+          set -euo pipefail
+          CERTIFICATE_PATH="$RUNNER_TEMP/developer-id.p12"
+          KEYCHAIN_PATH="$RUNNER_TEMP/pool-release.keychain-db"
+          KEYCHAIN_PASSWORD="$(openssl rand -hex 16)"
+          echo -n "$CERTIFICATE_BASE64" | base64 --decode -o "$CERTIFICATE_PATH"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 3600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          # Only codesign may use the key, and it cannot be exported.
+          security import "$CERTIFICATE_PATH" -P "$P12_PASSWORD" -x -T /usr/bin/codesign -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+          security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH" >/dev/null
+          rm -f "$CERTIFICATE_PATH"
+          # codesign --keychain finds no identity in a keychain off the search list; the last step's delete-keychain takes it off again.
+          # Read first: a failed read inside the loop's input would pass set -e and drop the runner's keychains.
+          listed="$(security list-keychains -d user)"
+          existing=()
+          while IFS= read -r keychain; do
+            if [[ -n "$keychain" ]]; then existing+=("$keychain"); fi
+          done < <(sed -E 's/^[[:space:]]*"(.*)"$/\1/' <<< "$listed")
+          security list-keychains -d user -s "$KEYCHAIN_PATH" ${existing[@]+"${existing[@]}"}
+          identities="$(security find-identity -v -p codesigning "$KEYCHAIN_PATH")"
+          if [[ "$identities" != *"\"$SIGNING_IDENTITY\""* ]]; then
+            echo "$identities"
+            echo "::error::The certificate secret holds no valid signing identity named $SIGNING_IDENTITY."
+            exit 1
+          fi
+
+      - name: Package and sign
+        id: package
+        env:
+          POOL_CODESIGN_IDENTITY: ${{ env.SIGNING_IDENTITY }}
+          POOL_CODESIGN_KEYCHAIN: ${{ runner.temp }}/pool-release.keychain-db
+        run: |
+          set -euo pipefail
+          Release/package.sh .build/release "$RUNNER_TEMP/pool-release" | tee -a "$GITHUB_OUTPUT"
+
+      - name: Notarize
+        env:
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_CONTENT: ${{ secrets.ASC_KEY_CONTENT }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+        run: |
+          set -euo pipefail
+          key="$RUNNER_TEMP/AuthKey_$ASC_KEY_ID.p8"
+          trap 'rm -f "$key"' EXIT
+          # The secret holds the key file in base64.
+          printf '%s' "$ASC_KEY_CONTENT" | base64 --decode > "$key"
+          result="$RUNNER_TEMP/notarization.json"
+          xcrun notarytool submit "${{ steps.package.outputs.notarize }}" \
+            --key "$key" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER_ID" \
+            --wait --timeout 30m --output-format json > "$result"
+          status="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["status"])' "$result")"
+          id="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["id"])' "$result")"
+          echo "Notarization $id: $status"
+          if [[ "$status" != "Accepted" ]]; then
+            xcrun notarytool log "$id" --key "$key" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER_ID" || true
+            echo "::error::Apple did not accept the build for notarization ($status)."
+            exit 1
+          fi
+
+      # Runs only once Apple accepted the build: a failed notarization stops the job above, and a failed staple here.
+      - name: Staple and archive
+        id: archive
+        run: |
+          set -euo pipefail
+          Release/archive.sh "$RUNNER_TEMP/pool-release" | tee -a "$GITHUB_OUTPUT"
+
+      - name: Check the installer installs the archive
+        run: |
+          set -euo pipefail
+          rm -rf "$RUNNER_TEMP/pool-install"
+          # The archive goes through the checksum and signature checks a download gets.
+          POOL_INSTALL_PREFIX="$RUNNER_TEMP/pool-install" POOL_INSTALL_ARCHIVE="${{ steps.archive.outputs.archive }}" bash install.sh
+          installed="$("$RUNNER_TEMP/pool-install/bin/pool" --version < /dev/null)"
+          echo "Installed copy answers: $installed"
+          [[ "$installed" == *"${{ steps.version.outputs.version }}"* ]]
+          # The installed copy still carries the ticket Gatekeeper reads offline.
+          xcrun stapler validate "$RUNNER_TEMP/pool-install/share/pool/Pool CLI.app"
+          # The guide is a resource, so this proves the app finds its resource bundles.
+          "$RUNNER_TEMP/pool-install/bin/pool" skill < /dev/null | grep '^name: pool$' > /dev/null
+
+      - name: Write the Homebrew cask
+        id: cask
+        run: |
+          set -euo pipefail
+          cask="$RUNNER_TEMP/pool.rb"
+          Release/cask.sh "${{ steps.version.outputs.version }}" "${{ steps.archive.outputs.sha256 }}" > "$cask"
+          echo "path=$cask" >> "$GITHUB_OUTPUT"
+
+      # The uploaded installer defaults to this release, so one published meanwhile cannot hand someone another archive.
+      - name: Stamp the installer with the version
+        id: installer
+        run: |
+          set -euo pipefail
+          Release/stamp-installer.sh "${{ steps.version.outputs.version }}" "$RUNNER_TEMP/install.sh" | tee -a "$GITHUB_OUTPUT"
+
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          POOL_KIT_VERSION: ${{ steps.version.outputs.poolKitVersion }}
+          PLATFORM_REVISION: ${{ steps.version.outputs.platformRevision }}
+        run: |
+          set -euo pipefail
+          version="${{ steps.version.outputs.version }}"
+          # Asked again here: the build took minutes, and a release may have been published meanwhile.
+          state="$(Release/release-state.sh "$GITHUB_REPOSITORY" "v$version")"
+          if [[ "$state" == "draft" ]]; then
+            # A draft from an earlier run holds another build's files. It has no tag yet: publishing creates it.
+            gh release delete "v$version" --repo "$GITHUB_REPOSITORY" --yes
+          fi
+          notes="$RUNNER_TEMP/notes.md"
+          {
+            echo
+            echo "Built from $GITHUB_SHA against PoolKit $POOL_KIT_VERSION (ram-company/pool-kit) and its platform package at $PLATFORM_REVISION (ram-company/pool-kit-spi)."
+            echo
+            echo "Install: \`curl -fsSL https://github.com/$GITHUB_REPOSITORY/releases/download/v$version/install.sh | bash\`, or \`brew install ram-company/tap/pool\`. For a Mac with Apple silicon on macOS 26 or later. Signed by Random Access Memories Co. and notarized by Apple."
+          } >> "$notes"
+          gh release create "v$version" --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "pool $version" \
+            --notes-file "$notes" \
+            --latest \
+            "${{ steps.archive.outputs.archive }}" "${{ steps.archive.outputs.checksum }}" "${{ steps.cask.outputs.path }}" "${{ steps.installer.outputs.path }}"
+
+      # The cask names a download that exists only once the release is published.
+      - name: Publish the Homebrew cask
+        env:
+          # Writes one file in the tap and nothing else: the job's own token cannot reach another repository.
+          GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          set -euo pipefail
+          # Through the API: no clone, and the token never rides on a command line.
+          existing="$(gh api "repos/$TAP_REPOSITORY/contents/Casks/pool.rb" --jq .sha 2>/dev/null || true)"
+          if ! gh api -X PUT "repos/$TAP_REPOSITORY/contents/Casks/pool.rb" \
+            -f message="pool ${{ steps.version.outputs.version }}" \
+            -f content="$(base64 < "${{ steps.cask.outputs.path }}" | tr -d '\n')" \
+            ${existing:+-f sha="$existing"} --jq .commit.sha; then
+            # The release is out, so this run cannot be repeated for the same version.
+            echo "::error::The release is published but the cask is not. Copy pool.rb from the v${{ steps.version.outputs.version }} release on $GITHUB_REPOSITORY to Casks/pool.rb on $TAP_REPOSITORY."
+            exit 1
+          fi
+
+      - name: Summarize
+        run: |
+          {
+            echo "### pool ${{ steps.version.outputs.version }}"
+            echo "- Archive SHA-256: \`${{ steps.archive.outputs.sha256 }}\`"
+            echo "- Built from $GITHUB_SHA against PoolKit ${{ steps.version.outputs.poolKitVersion }} and its platform package at ${{ steps.version.outputs.platformRevision }}"
+            echo "- Release published; Homebrew cask pushed to the tap"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Remove the signing keychain
+        if: always()
+        run: |
+          security delete-keychain "$RUNNER_TEMP/pool-release.keychain-db" 2>/dev/null || true
+          rm -f "$RUNNER_TEMP/developer-id.p12"

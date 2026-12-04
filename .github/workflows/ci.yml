@@ -18,7 +18,7 @@ jobs:
     name: Build and test
     # GitHub's Xcode 27 image has Xcode 27.2, the toolchain a release is built with.
     runs-on: xcode-27
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - name: Checkout
         uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
@@ -29,6 +29,17 @@ jobs:
         run: |
           sudo xcode-select --switch /Applications/Xcode_27.2.app
           swift --version
+
+      # The image runs a newer macOS than the lowest one pool supports, so the summary says which one was tested.
+      - name: Name the macOS this run tests
+        run: |
+          set -euo pipefail
+          floor="$(sed -nE 's/.*\.macOS\(\.v([0-9]+)\).*/\1/p' Package.swift)"
+          {
+            echo "### Runner"
+            echo "- macOS $(sw_vers -productVersion) ($(sw_vers -buildVersion)) on $(uname -m)"
+            echo "- pool's lowest supported macOS (Package.swift): $floor"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
 
       # The configuration a release builds, from the committed Package.resolved as a release does; the tests build debug.
       - name: Build the release binary
@@ -41,8 +52,107 @@ jobs:
           # A run that tested nothing must fail.
           grep -Eq "Test run with [1-9][0-9]* tests? in [0-9]+ suites? passed" "$RUNNER_TEMP/test.log"
 
-      - name: Check the installer
-        run: bash Tests/installer-checks.sh
+      # PoolKit pins every model file it downloads (Models.published) and the category head, so their sources, in the checkout the build made, are the key.
+      - name: Key the search model cache
+        id: model-key
+        run: echo "key=pool-cli-model-${{ hashFiles('.build/checkouts/pool-kit/Sources/PoolModelsSigLIP/Models.swift', '.build/checkouts/pool-kit/Sources/PoolCategoriesHead/PhotoCategoryHead+Install.swift') }}" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the search model
+        id: model-cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: |
+            ${{ runner.temp }}/pool-e2e/data/Models/siglip2
+            ${{ runner.temp }}/pool-e2e/data/photo-categories.json
+          key: ${{ steps.model-key.outputs.key }}
+
+      # Indexes generated images from a folder with every pool file inside E2E_DIR; downloads the model and the photo category head on a cache miss.
+      # run.sh's per-call deadlines are sized to finish inside this timeout; change them together.
+      - name: Run the release binary end to end
+        id: e2e
+        timeout-minutes: 36
+        env:
+          E2E_DIR: ${{ runner.temp }}/pool-e2e
+        run: EndToEnd/run.sh "$PWD/.build/release/pool" "$E2E_DIR"
+
+      # Saves only a complete download, under the key of the pins it was made from.
+      - name: Check the installed model still matches its key
+        id: model-key-after
+        if: steps.model-cache.outputs.cache-hit != 'true' && steps.e2e.outcome == 'success'
+        run: |
+          set -euo pipefail
+          key="pool-cli-model-${{ hashFiles('.build/checkouts/pool-kit/Sources/PoolModelsSigLIP/Models.swift', '.build/checkouts/pool-kit/Sources/PoolCategoriesHead/PhotoCategoryHead+Install.swift') }}"
+          if [[ "$key" == "${{ steps.model-key.outputs.key }}" && -d "$RUNNER_TEMP/pool-e2e/data/Models/siglip2" && -f "$RUNNER_TEMP/pool-e2e/data/photo-categories.json" ]]; then
+            echo "same=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::The model is not all there, so it is not saved to the cache."
+            echo "same=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Save the search model
+        if: steps.model-key-after.outputs.same == 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: |
+            ${{ runner.temp }}/pool-e2e/data/Models/siglip2
+            ${{ runner.temp }}/pool-e2e/data/photo-categories.json
+          key: ${{ steps.model-key.outputs.key }}
+
+      # What a release and a build from source both place a build with.
+      - name: Install the release binary with the installer
+        run: |
+          set -euo pipefail
+          for script in install.sh Release/*.sh Tests/*.sh EndToEnd/run.sh; do bash -n "$script"; done
+          bash Tests/installer-checks.sh
+          app="$(Release/app.sh .build/release "$RUNNER_TEMP/pool-app")"
+          codesign --force --sign - --identifier day.pool.cli "$app"
+          POOL_INSTALL_PREFIX="$RUNNER_TEMP/pool-install" POOL_INSTALL_FROM="$RUNNER_TEMP/pool-app" bash install.sh
+          [[ "$("$RUNNER_TEMP/pool-install/bin/pool" --version < /dev/null)" == "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Sources/pool/Info.plist)" ]]
+          # The guide is a resource: inside the app those are found in another place than beside a bare binary.
+          "$RUNNER_TEMP/pool-install/bin/pool" skill < /dev/null | grep '^name: pool$' > /dev/null
+
+      # A release reads its notes from the changelog and fails without them, after the version was already raised.
+      - name: Check the release notes
+        run: bash Tests/release-checks.sh
+
+      - name: Check the bundled scripts compile
+        run: python3 -m py_compile Sources/pool/Resources/Converters/*.py Places/*.py
+
+      # PoolKit's repository holds the generator; it leaves Pool's own packages out of the list.
+      - name: Checkout the notices generator
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
+        with:
+          repository: ram-company/pool-kit
+          path: .build/pool-kit-notices
+          sparse-checkout: Notices
+          persist-credentials: false
+
+      - name: Check the third-party notices match the pins
+        run: |
+          set -euo pipefail
+          # Building may rewrite a lock file whose pins no longer fit the manifest; the notices must match the committed pins.
+          git diff --exit-code -- Package.resolved
+          python3 .build/pool-kit-notices/Notices/notices.py . --check
+
+  # Beside the long job: Swift 6.4.2 miscompiled a typed catch in a task-group child under -O only, which debug tests miss.
+  release-tests:
+    name: Test in release mode
+    runs-on: xcode-27
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
+        with:
+          persist-credentials: false
+
+      - name: Select Xcode 27.2
+        run: sudo xcode-select --switch /Applications/Xcode_27.2.app
+
+      - name: Test in release mode
+        run: |
+          set -o pipefail
+          swift test -c release --force-resolved-versions 2>&1 | tee "$RUNNER_TEMP/release-test.log"
+          grep -Eq "Test run with [1-9][0-9]* tests? in [0-9]+ suites? passed" "$RUNNER_TEMP/release-test.log"
 
   # A release pushes the cask to the tap only once it is public, too late to learn it is malformed.
   cask:
