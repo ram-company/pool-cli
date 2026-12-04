@@ -3,37 +3,29 @@
 import Foundation
 import PackageDescription
 
-/// PoolKit and the platform package build from source when their sources sit beside this folder (`../ios`, `../spi`).
-/// Otherwise their modules come as prebuilt binaries; set `POOL_KIT_BINARIES` to a
-/// folder holding that package to build against a copy that is not published.
-let localBinaries = Context.environment["POOL_KIT_BINARIES"]
-let fromSource = localBinaries == nil
-    && FileManager.default.fileExists(atPath: Context.packageDirectory + "/../ios/Engine/SearchEngineKit/Sources")
-let binariesVersion: Version = "0.1.3"
+/// PoolKit and the platform package build from source: from `../ios` and `../spi` where they stand, else from
+/// their repositories, PoolKit at this exact version and the platform package at this exact commit. SwiftPM
+/// refuses a version of a package that takes a dependency by commit, as the platform package takes SwiftMacros.
+/// The platform package names the PoolKit it takes itself, from a version up to the next minor one: raise both together.
+let poolKitVersion: Version = "0.4.1"
+let platformRevision = "8c78ed239bfebc52da1d31e4574fef9e9ab8027c"
+let kitBeside = FileManager.default.fileExists(atPath: Context.packageDirectory + "/../ios/Engine/SearchEngineKit/Sources")
+let platformBeside = FileManager.default.fileExists(atPath: Context.packageDirectory + "/../spi/Package.swift")
 
-let poolKit: [Package.Dependency] = if fromSource {
-    [.package(path: "../ios"), .package(path: "../spi")]
-} else if let localBinaries {
-    [.package(path: localBinaries)]
-} else {
-    [.package(url: "https://github.com/ram-company/pool-kit-binaries", exact: binariesVersion)]
-}
+let poolKit: [Package.Dependency] = [
+    kitBeside ? .package(path: "../ios") : .package(url: "https://github.com/ram-company/pool-kit", exact: poolKitVersion),
+    platformBeside ? .package(path: "../spi") : .package(url: "https://github.com/ram-company/pool-kit-spi", revision: platformRevision),
+]
 
 /// A path dependency is named after its folder.
-let binaries = localBinaries.map { URL(fileURLWithPath: $0).lastPathComponent.lowercased() } ?? "pool-kit-binaries"
-
 func kit(_ product: String) -> Target.Dependency {
-    .product(name: product, package: fromSource ? "ios" : binaries)
+    .product(name: product, package: kitBeside ? "ios" : "pool-kit")
 }
 
 /// The interfaces macOS does not document, apart so a host that must not link them never does.
 func spi(_ product: String) -> Target.Dependency {
-    .product(name: product, package: fromSource ? "spi" : binaries)
+    .product(name: product, package: platformBeside ? "spi" : "pool-kit-spi")
 }
-
-/// Set when Pool builds the modules it ships as binaries: stable interfaces, so a newer compiler still reads them.
-let binaryInterfaces: [SwiftSetting] = Context.environment["POOL_BINARY_INTERFACES"] == nil
-    ? [] : [.unsafeFlags(["-enable-library-evolution", "-emit-module-interface"])]
 
 let strict: [SwiftSetting] = [
     .swiftLanguageMode(.v6),
@@ -98,7 +90,7 @@ let package = Package(
                 .product(name: "AsyncAlgorithms", package: "swift-async-algorithms"),
                 .product(name: "Tokenizers", package: "swift-transformers"),
             ],
-            swiftSettings: strict + binaryInterfaces
+            swiftSettings: strict
         ),
         // The full-screen review: keys in, lines of text out. Kept apart so a host without a terminal never links it.
         .target(

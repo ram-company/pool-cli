@@ -10,4 +10,4 @@ When you report a search problem, describe the photo in words instead of attachi
 
 `pool`'s source code is licensed under the [Apache License 2.0](LICENSE). A contribution you submit is accepted under the same licence, as its section 5 says.
 
-`pool` links PoolKit, Pool's search engine. PoolKit is not open source and comes as a prebuilt binary under its own terms; contributions to `pool` do not change them. Contact licensing@pool.day.
+`pool` links PoolKit, Pool's search engine, and builds it from its public source. PoolKit is not open source and comes under its own terms; contributions to `pool` do not change them. Contact licensing@pool.day.

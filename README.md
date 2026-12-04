@@ -155,6 +155,6 @@ Place outlines © OpenStreetMap contributors, via Overture Maps Foundation, unde
 
 `pool`'s source code is licensed under the [Apache License 2.0](LICENSE). See [NOTICE](NOTICE).
 
-`pool` links PoolKit, Pool's search engine. PoolKit is not open source. It comes as a prebuilt binary under its own terms, and those terms do not allow using PoolKit or `pool` to build search into another product or service without a PoolKit licence. Contact licensing@pool.day.
+`pool` links PoolKit, Pool's search engine, and builds it from its public source. PoolKit is not open source. It comes under its own terms, and those terms do not allow using PoolKit or `pool` to build search into another product or service without a PoolKit licence. Contact licensing@pool.day.
 
 Contributions are accepted under the Apache License 2.0; [CONTRIBUTING.md](CONTRIBUTING.md) says how. [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) lists the licences of the software, models and data `pool` uses.

@@ -4,5 +4,5 @@ Copyright 2026 Random Access Memories Co.
 This product includes software developed at
 Random Access Memories Co. (https://pool.day).
 
-pool links PoolKit, which comes as a prebuilt binary under its own terms, in
-POOLKIT-TERMS.md. Licensing: licensing@pool.day.
+pool links PoolKit, which it builds from PoolKit's public source and which
+comes under its own terms, in POOLKIT-TERMS.md. Licensing: licensing@pool.day.

@@ -2,6 +2,11 @@
 
 Each release of `pool` has a section here, newest first. A release's notes on GitHub are its section, the lines under `## <version>`.
 
+## 0.2.1
+
+- `pool` now builds PoolKit and the platform package from their public sources, `ram-company/pool-kit` and `ram-company/pool-kit-spi`; 0.2.0 linked a prebuilt copy of both. Nothing changes in what `pool` does: every command, its output, the settings and the index are the same, and an index made by 0.2.0 is used as it is.
+- Building `pool` from source needs this repository alone: `swift build` fetches both packages at the versions `Package.swift` names.
+
 ## 0.2.0
 
 - Contract change: once `pool index --read-text` has read text in any photo, `pool search` with text ranks by the words in the photos and the image together, as `--hybrid` does; before, it ranked by the image alone unless `--hybrid` was given. Photos with read text then carry `fusion` and are ordered by it, `score` stays the image's similarity, so scores are no longer in order, and `data.filterCoverage` says how many photos are still unread. The new `--no-hybrid` ranks by the image alone, for callers who compare scores or search for a kind of screen. `--hybrid` stays, and ranks by words before any text was read too. An index without read text, and `pool similar`, rank as before.
