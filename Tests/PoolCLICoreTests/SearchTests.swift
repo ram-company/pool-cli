@@ -1,6 +1,8 @@
 import Foundation
-@testable import PoolCLICore
+@_spi(PoolCLI) @testable import PoolCLICore
 import Testing
+@_spi(PoolCLI) import PoolIndexSQLite
+@_spi(PoolCLI) import PoolCategories
 
 @Suite(.hermetic) struct SearchTests {
     let store: PhotoStore

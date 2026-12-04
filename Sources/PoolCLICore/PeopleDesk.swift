@@ -1,18 +1,24 @@
 internal import Accelerate
 public import Foundation
+@_spi(PoolCLI) import PoolIndexSQLite
+@_spi(PoolCLI) import PoolFaces
+@_spi(PoolCLI) import PoolPeople
+@_spi(PoolCLI) import PoolSearch
+@_spi(PoolCLI) import PoolKit
+@_spi(PoolCLI) import PoolFaceGrouping
 
 /// Everything a person or an agent can do about people, in one place: the `pool people` commands
 /// call these and add nothing of their own, and so must any other surface. Each change is one
 /// decision in the people store; the index is only read.
 public struct PeopleDesk: Sendable {
-    public let store: PhotoStore
+    @_spi(PoolCLI) public let store: PhotoStore
     private var people: Records { Records(store: store.people) }
 
-    public init(store: PhotoStore) {
+    @_spi(PoolCLI) public init(store: PhotoStore) {
         self.store = store
     }
 
-    public typealias Target = PeopleTarget
+    @_spi(PoolCLI) public typealias Target = PeopleTarget
 
     /// The two commands most answers about people point at.
     public static let findFaces = Next("pool index --people", why: "Finds the faces in your photos and groups them; takes minutes, so ask the person first.")

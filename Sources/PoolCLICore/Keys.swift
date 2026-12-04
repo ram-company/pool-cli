@@ -96,8 +96,11 @@ public enum Keys: Sendable {
         try change { $0[provider.keyAccount] = trimmed }
     }
 
-    public static func remove(_ provider: Provider) throws(PoolError) {
-        try change { $0[provider.keyAccount] = nil }
+    /// Whether there was a key to remove.
+    public static func remove(_ provider: Provider, in file: URL = url) throws(PoolError) -> Bool {
+        var stored = false
+        try change(in: file) { keys in stored = keys.removeValue(forKey: provider.keyAccount) != nil }
+        return stored
     }
 
     /// One change at a time, each read under the lock it is saved under: two `pool keys set` at once

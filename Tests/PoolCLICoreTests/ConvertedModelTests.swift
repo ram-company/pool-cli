@@ -1,7 +1,9 @@
 import Foundation
-@testable import PoolCLICore
+@_spi(PoolCLI) @testable import PoolCLICore
 import Synchronization
 import Testing
+@_spi(PoolCLI) import PoolModelsCoreML
+@_spi(PoolCLI) import PoolIndexSQLite
 
 @Suite(.hermetic) struct ModelAddTests {
     @Test(arguments: ["../x", "siglip2", "mine.partial", "mine.partial-1"])

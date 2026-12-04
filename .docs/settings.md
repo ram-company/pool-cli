@@ -16,9 +16,11 @@ pool config set search.model metaclip2-b16
 | `search.encoders` | How many encoders index at once, 1 to 3 | 3 |
 | `describe.describer` | The model that writes descriptions | `apple` |
 | `telemetry.enabled` | Whether anonymous [usage counts](telemetry.md) are recorded | `true` |
+| `service.power` | When the background service indexes: `pause-on-low-power` (pauses in Low Power Mode and when the Mac is hot), `only-while-charging` or `always`. A `pool index` you run yourself ignores it | `pause-on-low-power` |
 | `verify.decider` | The decision model for `--verify` and `pool label` | `clef-local` |
 | `providers.<id>.baseURL` | Where a provider is reached | built in |
 | `providers.cloudflare.accountID` | The Cloudflare account for Workers AI | none |
+| `faceModels` | Face models of your own, programs `pool` runs for `pool index --people` | none |
 
 `POOL_CONFIG` points at another settings file, and `POOL_DATA` moves everything `pool` keeps (index, models, place files) to another folder.
 
@@ -48,3 +50,17 @@ pool index --describe --describer my-vlm --screenshot
 ```
 
 [Descriptions](descriptions.md) explains what describers are for.
+
+## A face model of your own
+
+A face model `pool` does not ship is a program you name in the file:
+
+```json
+{ "faceModels": [{ "id": "desertant", "command": "/usr/local/bin/pool-faces-desertant", "arguments": [] }] }
+```
+
+- `id` is a plain name, not one of pool's own face models (`apple`, `apple-faceprint`, `sface`, `auraface`), and used once. It is what `--face-model` and `pool people models` call it, and what its vectors are kept under.
+- `command` is an absolute path: it is never looked up on `PATH`, so what runs is the file the settings name. Whether it is there is checked when it is used, so a missing program never stops `pool search`.
+- `arguments` is optional, passed as they are.
+
+Any other key in an entry makes the file invalid. The program runs as you and sees every picture the face pass reads: name only one you trust. [People](people.md#a-face-model-of-your-choosing) describes what it gets and the protocol it speaks.

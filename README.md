@@ -1,7 +1,7 @@
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset=".github/assets/header-dark.png">
   <source media="(prefers-color-scheme: light)" srcset=".github/assets/header-light.png">
-  <img alt="Pool: search your Mac's photos from the terminal" src=".github/assets/header-light.png" width="100%">
+  <img alt="Pool CLI: search your Mac's photos from the terminal" src=".github/assets/header-light.png" width="100%">
 </picture>
 
 <p align="center">Search your Mac's photos from the terminal, for you and your agents.</p>
@@ -41,13 +41,13 @@ It is built for coding agents and scripts first: piped output is JSON, every err
 ### The CLI
 
 ```bash
-brew install ram-company/tap/pool
+curl -fsSL https://pool.day/cli/install | bash
 ```
 
-Or with the install script, into `~/.local` without sudo:
+The script installs into `~/.local` without sudo. Or with Homebrew:
 
 ```bash
-curl -fsSL https://github.com/ram-company/pool-cli/releases/latest/download/install.sh | bash
+brew install ram-company/tap/pool
 ```
 
 You need a Mac with Apple silicon on macOS 26 or later.
@@ -74,7 +74,7 @@ The skill asks the installed `pool` for its guide, `pool skill`, so the agent al
 Paste this into it:
 
 ```text
-Set up pool on this Mac following https://raw.githubusercontent.com/ram-company/pool-cli/main/.docs/installation.md
+Set up pool on this Mac following https://pool.day/cli/install.md
 ```
 
 [Installation](.docs/installation.md) has the rest: how the install script checks what it downloads, another install folder, Full Disk Access, building from source and uninstalling.
@@ -87,7 +87,7 @@ pool index                   # downloads the model once (about 376 MB), then rea
 pool search "a dog on a beach"
 ```
 
-Write the text as a short caption of what you want to see; several wordings in one search beat one long query. Filters narrow by date, place, kind (`--photo`, `--video`, `--screenshot`), album, person, event, favourites and more: `pool search --help` lists them. Search works on a partial index with `--partial`.
+Write the text as a short caption of what you want to see; several wordings in one search beat one long query. Filters narrow by date, place, kind (`--photo`, `--video`, `--screenshot`), album, person, event, favourites and more: `pool search --help` lists them. Search works on a partial index with `--partial`. `--understand` also says which dates, places and kinds it read in the text and gives the flags that ask for them; the search itself stays as typed unless you add `--apply-understood`. It reads English first: German and Russian, people and the other filters are only suggested. [Understanding a search](.docs/understanding.md) says what it reads.
 
 | Command | What it does |
 |---|---|
@@ -103,7 +103,7 @@ Write the text as a short caption of what you want to see; several wordings in o
 - **JSON when piped.** One document per command: `{schema, success, data, next}`. `--json` forces it in a terminal.
 - **Errors are specific.** Each has a stable code, a hint, and the commands that fix it in `next`. A wrong place, album or person name is an error, never an empty result, and so is a flag that could do nothing.
 - **Suggestions say when they need you.** A `next` entry marked `writes: true` changes something or needs you at the Mac, such as the Photos prompt or the background service, so an agent asks before running it.
-- **Ids chain.** `--format ids` prints one id a line: `pool sheet $(pool search "a dog" --limit 12 --format ids)`.
+- **Ids chain.** `--format ids` prints one id a line, and every command that takes ids reads them from stdin given `-`: `pool search "a dog" --limit 12 --format ids | pool sheet -`.
 - **Exit codes:** 0 ok, 1 error, 3 Photos access, 4 still indexing, 64 bad arguments, 130 cancelled.
 - **It never prompts, and the everyday commands answer at once.** Searches and listings read the local index: a search over 49,000 photos takes 0.14 s. `pool index` is the exception: it waits for its whole pass. The first pass downloads the search model, about 376 MB, then reads every photo, which takes minutes on a large library; a later pass reads only what changed, 2 s when nothing did. An agent runs it in its own shell, or asks the person for `pool service install`, which keeps the index current in the background, and once the model is downloaded searches with `--partial` meanwhile. Downloads (`pool places install`, `pool models install`) and the opt-in jobs are slow too, and run only when asked. Before a delete or a hide macOS itself asks you, at the Mac, and pool waits up to 90 seconds for the answer (`--wait`). A folder source in Documents, Desktop or Downloads can make macOS ask whether pool may read it: a folder that does not open within 10 seconds is skipped with `source.not_answering`, its photos stay as they were, and the rest of the pass goes on.
 - **Nothing is uploaded** without your agreement: `--accept-upload` on the command, or, for a remote model, on its install, which saves the agreement for that provider's host. No suggested command ever adds that flag.
@@ -119,7 +119,7 @@ Find photos on this Mac with `pool`: run `pool skill` first and follow the guide
 
 - **One vector per photo, made on the Mac.** `pool index` runs the default model, SigLIP 2, through Core ML on the Neural Engine, GPU and CPU at once, newest photos first. The index keeps each photo's details and its vector, never its pixels.
 - **A search is a comparison.** Your text becomes a vector with the same model, and the photos that pass the filters are ranked by how close their vectors are to it.
-- **Places are offline.** `pool places install` downloads place names and outlines once; a photo's place is then looked up on the Mac, by the place's real outline.
+- **Places are offline.** `pool places install` downloads place names and outlines once; a photo's place is then looked up on the Mac, and a district is searched by its real outline.
 - **Auto albums come from the same vectors.** `pool index` sorts photos into People, Food, Nature, Document, Receipt and others; `pool categories` lists them and `--category` searches one.
 - **Changes go through Photos.** `pool delete`, `pool favorite`, `pool hide` and the `pool albums` commands take photo ids. A delete or a hide only previews until you add `--yes`, and macOS then asks you once more at the Mac. Deleted photos go to Recently Deleted. [Changing the library](.docs/changes.md) has the rest.
 
@@ -145,7 +145,7 @@ On a MacBook Pro with an M4 Pro, the default model embeds 361 photos a second on
 
 ## Documentation
 
-[Installation](.docs/installation.md) · [Benchmarks](.docs/benchmarks.md) · [Models](.docs/models.md) · [Places](.docs/places.md) · [Changing the library](.docs/changes.md) · [Auto albums](.docs/albums.md) · [People](.docs/people.md) · [Hybrid search](.docs/descriptions.md) · [Labels](.docs/labels.md) · [Settings](.docs/settings.md) · [Telemetry](.docs/telemetry.md) · [Contributing](AGENTS.md)
+[Installation](.docs/installation.md) · [Benchmarks](.docs/benchmarks.md) · [Models](.docs/models.md) · [Places](.docs/places.md) · [Changing the library](.docs/changes.md) · [Auto albums](.docs/albums.md) · [People](.docs/people.md) · [Hybrid search](.docs/descriptions.md) · [Labels](.docs/labels.md) · [Understanding a search](.docs/understanding.md) · [Settings](.docs/settings.md) · [Telemetry](.docs/telemetry.md) · [Contributing](AGENTS.md)
 
 ## Credits
 

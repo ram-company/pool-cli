@@ -3,19 +3,23 @@ internal import CoreText
 public import Foundation
 internal import ImageIO
 internal import UniformTypeIdentifiers
+@_spi(PoolCLI) import PoolIndexSQLite
+@_spi(PoolCLI) import PoolFaces
+@_spi(PoolCLI) import PoolSources
+@_spi(PoolCLI) import PoolKit
 
 public enum Images: Sendable {
     public static let maximumSheetCount = 48
 
     /// Up to 48 thumbnails labelled with their position in `ids`, for a vision model to review at once.
     /// `labels` replace the default "position date" captions; `moments` show a video's frame at that time.
-    public static func contactSheet(
+    @_spi(PoolCLI) public static func contactSheet(
         ids: [String],
         store: PhotoStore,
         to url: URL,
         cell: Int = 320,
         labels: [String]? = nil,
-        moments: [String: Double] = [:],
+        moments: [String: Duration] = [:],
     ) async throws(PoolError) {
         let ids = Array(ids.prefix(maximumSheetCount))
         guard !ids.isEmpty else { throw .notFound([]) }
@@ -35,20 +39,20 @@ public enum Images: Sendable {
 
     /// Up to 48 faces as upright crops with a margin, each under its caption, for a person or a
     /// vision model to say who they are. A face whose photo cannot be loaded leaves its cell grey.
-    public static func faceSheet(_ faces: [(face: FaceRecord, caption: String)], store: PhotoStore, to url: URL, cell: Int = 240) async throws(PoolError) {
+    @_spi(PoolCLI) public static func faceSheet(_ faces: [(face: FaceRecord, caption: String)], store: PhotoStore, to url: URL, cell: Int = 240) async throws(PoolError) {
         let faces = Array(faces.prefix(maximumSheetCount))
         guard !faces.isEmpty else { throw .notFound([]) }
         try sheet(try await portraits(of: faces.map(\.face), store: store, side: cell).enumerated().map { ($1, faces[$0].caption) }, to: url, cell: cell)
     }
 
     /// Each face cut out of its photo, in order; nil where the photo could not be loaded.
-    public static func portraits(of faces: [FaceRecord], store: PhotoStore, side: Int) async throws(PoolError) -> [CGImage?] {
+    @_spi(PoolCLI) public static func portraits(of faces: [FaceRecord], store: PhotoStore, side: Int) async throws(PoolError) -> [CGImage?] {
         portraits(of: faces, from: try await facePhotos(of: faces, store: store), side: side)
     }
 
     /// The photos these faces are in, by photo id. With `localOnly`, only what this Mac has, so a
     /// screen can show most faces at once and fetch the rest behind them.
-    public static func facePhotos(of faces: [FaceRecord], store: PhotoStore, localOnly: Bool = false) async throws(PoolError) -> [String: CGImage] {
+    @_spi(PoolCLI) public static func facePhotos(of faces: [FaceRecord], store: PhotoStore, localOnly: Bool = false) async throws(PoolError) -> [String: CGImage] {
         let records = try fromIndex { () throws(IndexError) in try store.records(ids: Array(Set(faces.map(\.photo)))) }
         // Enough of the photo that a face a tenth of the frame fills its cell.
         return try await loadAll(records, longSide: 1600, moments: [:], localOnly: localOnly)
@@ -113,7 +117,7 @@ public enum Images: Sendable {
     /// A JPEG of each photo, a video by its poster frame. A photo that cannot be loaded is reported and
     /// the rest go on; an export that wrote nothing throws with the reasons. With `onThisMacOnly`, a
     /// photo only in iCloud is reported as `image.not_on_this_mac` instead of downloaded.
-    public static func export(
+    @_spi(PoolCLI) public static func export(
         ids: [String],
         store: PhotoStore,
         to directory: URL,
@@ -248,7 +252,7 @@ public enum Images: Sendable {
     public static func loadAll(
         _ records: [PhotoRecord],
         longSide: CGFloat,
-        moments: [String: Double],
+        moments: [String: Duration],
         localOnly: Bool = false,
     ) async throws(PoolError) -> [String: CGImage] {
         let sources = try resolveSources(for: records)

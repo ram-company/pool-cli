@@ -99,8 +99,8 @@ struct KeysCommand: AsyncParsableCommand {
         func run() async throws {
             let format = output.resolved
             try await runCommand(format: format) { [provider] () throws(PoolError) in
-                try Keys.remove(try Provider.named(provider.lowercased(), config: try PoolSettings.load()))
-                printDone("Removed the \(provider.lowercased()) key.", format: format)
+                let removed = try Keys.remove(try Provider.named(provider.lowercased(), config: try PoolSettings.load()))
+                printDone(removed ? "Removed the \(provider.lowercased()) key." : "No \(provider.lowercased()) key was stored; nothing changed.", format: format)
             }
         }
     }
@@ -137,6 +137,7 @@ struct ConfigCommand: AsyncParsableCommand {
                 var all = [
                     try row("search.model", default: SearchModel.siglip2.id), try row("search.encoders", default: "3"),
                     try row("describe.describer", default: Describer.apple.id), try row("verify.decider", default: "clef-local"),
+                    try row("service.power", default: "pause-on-low-power"),
                 ]
                 for entry in config.providers ?? [] {
                     for field in ["kind", "baseURL", "auth", "accountID"] {

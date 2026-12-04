@@ -1,5 +1,5 @@
 import Foundation
-@testable import PoolCLICore
+@_spi(PoolCLI) @testable import PoolCLICore
 import Testing
 
 @Suite(.hermetic) struct KeysTests {
@@ -31,6 +31,15 @@ import Testing
         #expect(try Keys.stored("gemini", in: folder.file) == nil && Keys.stored("voyage@proxy.example", in: folder.file) == "two")
         try Keys.change(in: folder.file) { $0["voyage@proxy.example"] = nil }
         #expect(try FileManager.default.contentsOfDirectory(atPath: folder.url.path).isEmpty)
+    }
+
+    @Test func removingAKeySaysWhetherOneWasStored() throws {
+        let folder = Folder()
+        defer { folder.remove() }
+        let gemini = try Provider.named("gemini", config: PoolSettings())
+        try Keys.change(in: folder.file) { $0[gemini.keyAccount] = "one" }
+        #expect(try Keys.remove(gemini, in: folder.file))
+        #expect(try !Keys.remove(gemini, in: folder.file))
     }
 
     @Test func aFileOtherUsersCanReadIsRefusedWithItsFix() throws {

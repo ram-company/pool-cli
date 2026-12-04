@@ -3,6 +3,11 @@ import Darwin
 import Synchronization
 import Foundation
 internal import SearchEngineKit
+@_spi(PoolCLI) import PoolModels
+@_spi(PoolCLI) import PoolIndexSQLite
+@_spi(PoolCLI) import PoolIndex
+@_spi(PoolCLI) import PoolSources
+@_spi(PoolCLI) import PoolKit
 
 /// Thumbnail loading and the image encoder on each compute-unit setting, alone and two at once.
 public enum Benchmark: Sendable {
@@ -45,7 +50,7 @@ public enum Benchmark: Sendable {
 
     /// Every compute-unit choice for `embedding`'s model on the same thumbnails, preprocessing
     /// included, then two encoders at once the way indexing runs them.
-    public static func run(
+    package static func run(
         count: Int, store: PhotoStore, embedding: EmbeddingService, library: PhotoLibrarySource, progress: @Sendable (String) -> Void,
     ) async throws(PoolError) -> Report {
         let side = embedding.imageSide
@@ -186,7 +191,7 @@ public enum Benchmark: Sendable {
     }
 
     /// Where pending photos' thumbnails come from, and how iCloud scales with concurrency.
-    public static func lanes(count: Int, store: PhotoStore, library: PhotoLibrarySource, progress: @Sendable (String) -> Void) async throws(PoolError) -> LaneReport {
+    @_spi(PoolCLI) public static func lanes(count: Int, store: PhotoStore, library: PhotoLibrarySource, progress: @Sendable (String) -> Void) async throws(PoolError) -> LaneReport {
         do throws(SourceError) { try library.requireAccess() } catch { throw PoolError(error) }
         progress("Listing the library")
         let listStart = ContinuousClock.now
@@ -300,7 +305,7 @@ public enum Benchmark: Sendable {
 
     /// Fetches `count` photos that are only in iCloud for every entry of `plans`, each on photos no
     /// earlier entry touched, and reports speed, bytes and what stays on this Mac.
-    public static func iCloud(
+    @_spi(PoolCLI) public static func iCloud(
         plans: [ICloudPlan], count: Int, store: PhotoStore, library: PhotoLibrarySource, progress: @Sendable (String) -> Void,
     ) async throws(PoolError) -> [ICloudRow] {
         do throws(SourceError) { try library.requireAccess() } catch { throw PoolError(error) }
@@ -400,7 +405,7 @@ public enum Benchmark: Sendable {
     }
 
     /// How many videos are on the Mac, and what sampling their frames costs locally and from iCloud.
-    public static func videos(count: Int, store: PhotoStore, library: PhotoLibrarySource, progress: @Sendable (String) -> Void) async throws(PoolError) -> VideoReport {
+    @_spi(PoolCLI) public static func videos(count: Int, store: PhotoStore, library: PhotoLibrarySource, progress: @Sendable (String) -> Void) async throws(PoolError) -> VideoReport {
         do throws(SourceError) { try library.requireAccess() } catch { throw PoolError(error) }
         let videos = try fromIndex { () throws(PoolIndex.IndexError) in try store.videoRecords(limit: count) }
         progress("Sampling \(videos.count) videos on this Mac")

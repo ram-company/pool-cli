@@ -2,6 +2,8 @@ import Foundation
 internal import CoreGraphics
 #if canImport(FoundationModels)
 internal import FoundationModels
+@_spi(PoolCLI) import PoolIndexPipeline
+@_spi(PoolCLI) import PoolKit
 #endif
 
 /// A vision-language model that writes what a photo shows, for `pool index --describe`. The text is

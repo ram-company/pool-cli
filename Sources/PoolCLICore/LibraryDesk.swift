@@ -1,5 +1,7 @@
 import Foundation
 import Synchronization
+@_spi(PoolCLI) import PoolIndexSQLite
+@_spi(PoolCLI) import PoolKit
 
 /// Every change `pool` makes to a library, as `PeopleDesk` is for people: what a command would do,
 /// the change itself through the photos' own source, the index rows it touched, and the commands
@@ -78,7 +80,7 @@ public struct LibraryDesk: Sendable {
     /// Opens a source by the id stored with its photos.
     let open: @Sendable (String) throws(PoolError) -> any AssetSource
 
-    public init(store: PhotoStore, patience: Duration?, log: ChangeLog = ChangeLog(), open: @escaping @Sendable (String) throws(PoolError) -> any AssetSource) {
+    @_spi(PoolCLI) public init(store: PhotoStore, patience: Duration?, log: ChangeLog = ChangeLog(), open: @escaping @Sendable (String) throws(PoolError) -> any AssetSource) {
         self.store = store
         self.patience = patience
         self.log = log

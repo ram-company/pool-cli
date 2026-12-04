@@ -1,10 +1,10 @@
 # Changing the library
 
-`pool` changes the Photos library only through the commands on this page. Each takes photo ids, as a search prints them with `--format ids`; none takes a query or a filter, so what changes is exactly what you listed.
+`pool` changes the Photos library only through the commands on this page. Each takes photo ids, as a search prints them with `--format ids`, given on the line or piped in with `-` (one id a line); none takes a query or a filter, so what changes is exactly what you listed.
 
 ```bash
 pool search --album=Lisbon --limit 500 --format ids     # look at what this finds first
-pool favorite <ids…>
+pool search --album=Lisbon --limit 500 --format ids | pool favorite -
 pool albums create "Lisbon, the good ones" <ids…>
 ```
 

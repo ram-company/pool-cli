@@ -9,7 +9,7 @@ import PackageDescription
 let localBinaries = Context.environment["POOL_KIT_BINARIES"]
 let fromSource = localBinaries == nil
     && FileManager.default.fileExists(atPath: Context.packageDirectory + "/../ios/Engine/SearchEngineKit/Sources")
-let binariesVersion: Version = "0.1.2"
+let binariesVersion: Version = "0.1.3"
 
 let poolKit: [Package.Dependency] = if fromSource {
     [.package(path: "../ios"), .package(path: "../spi")]
@@ -81,6 +81,7 @@ let package = Package(
                 kit("PoolPeopleFile"),
                 kit("PoolSearch"),
                 kit("PoolSearchScan"),
+                kit("PoolSearchGrammar"),
                 kit("PoolIndex"),
                 kit("PoolIndexSQLite"),
                 kit("PoolIndexPipeline"),

@@ -2,6 +2,7 @@ internal import CoreGraphics
 @preconcurrency internal import CoreML
 public import Foundation
 internal import Vision
+@_spi(PoolCLI) import PoolFaces
 
 /// Vision's general image vector of the upright face crop. It is not trained to tell people apart;
 /// it is here only so a benchmark can show what an identity model gains over it.
@@ -37,6 +38,13 @@ extension FaceModel {
     static let root = PoolData.directory.appending(path: folderName)
     public var directory: URL { directory(in: PoolData.directory) }
     public var isInstalled: Bool { isInstalled(in: PoolData.directory) }
+
+    /// The first open model installed under `directory`, in catalog order, loaded. A model that fails to load is
+    /// reported even when a later one is installed.
+    static func firstInstalled(in directory: URL) throws(FaceModelError) -> (any FaceEmbedder)? {
+        guard let model = catalog.first(where: { $0.isInstalled(in: directory) }) else { return nil }
+        return try CoreMLFaceEmbedder(folder: model.directory(in: directory))
+    }
 
     public static func named(_ id: String) throws(PoolError) -> FaceModel {
         guard let model = catalog.first(where: { $0.id == id.lowercased() }) else {
@@ -124,8 +132,14 @@ extension FaceEmbedders {
     /// What `--face-model` takes besides an open model's id.
     public static let apple = "apple"
 
-    /// The sources grouping may read, best first: the one with vectors in the index wins.
-    public static var sources: [String] { [appleSourceID] + FaceModel.catalog.map(\.id) }
+    /// The face models pool has, as their vectors are kept.
+    public static var builtInSources: [String] { [appleSourceID] + FaceModel.catalog.map(\.id) }
+
+    /// The sources grouping may read, best first: the one with vectors in the index wins. A connector's
+    /// vectors are kept under its settings id.
+    public static func sources(_ settings: PoolSettings) -> [String] { builtInSources + (settings.faceModels ?? []).map(\.id) }
+
+    public static func sources() throws(PoolError) -> [String] { sources(try PoolSettings.load()) }
 
     /// `id` nil means the default: macOS's own vector where the host has it, else what `openModel`
     /// makes, which is asked only then. An explicit id never asks it.

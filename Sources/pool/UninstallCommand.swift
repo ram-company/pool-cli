@@ -1,7 +1,8 @@
 import ArgumentParser
 import Darwin
 import Foundation
-import PoolCLICore
+@_spi(PoolCLI) import PoolCLICore
+@_spi(PoolCLI) import PoolIndexSQLite
 
 struct UninstallCommand: AsyncParsableCommand, NeedsAgreement {
     static let configuration = CommandConfiguration(

@@ -66,6 +66,21 @@ public enum Argv: Sendable {
         return (arguments[..<end].filter { !agreements.contains($0) }, Array(arguments[end...]))
     }
 
+    /// Photo ids as given, or one a line from stdin when the only one given is `-`: a folder photo's id
+    /// is its path, which `$(…)` splits at every space, so `pool search … --format ids | pool show -`.
+    public static func photoIDs(_ given: [String], stdin: () -> String = readStandardInput) throws(PoolError) -> [String] {
+        guard given.contains("-") else { return given }
+        guard given == ["-"] else { throw .query(.invalidArgument("`-` reads the ids from stdin, one a line, and takes no other id beside it.")) }
+        // Lines end at a line feed only: a carriage return or another line separator may be part of a path.
+        let ids = stdin().unicodeScalars.split(separator: "\n").map { String(Substring($0)) }.map { $0.hasSuffix("\r") ? String($0.dropLast()) : $0 }.filter { !$0.allSatisfy(\.isWhitespace) }
+        guard !ids.isEmpty else { throw .query(.invalidArgument("`-` read no ids from stdin: pipe them in, one a line (`--format ids`).")) }
+        return ids
+    }
+
+    public static func readStandardInput() -> String {
+        String(decoding: FileHandle.standardInput.readDataToEndOfFile(), as: UTF8.self)
+    }
+
     public static func quoted(_ word: String) -> String {
         let plain = !word.isEmpty && word.unicodeScalars.allSatisfy { CharacterSet(charactersIn: "@%+=:,./-_").contains($0) || ($0.isASCII && CharacterSet.alphanumerics.contains($0)) }
         return plain ? word : "'" + word.replacingOccurrences(of: "'", with: "'\\''") + "'"

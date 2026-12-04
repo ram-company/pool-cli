@@ -1,8 +1,8 @@
 import Foundation
-@testable import PoolCLICore
+@_spi(PoolCLI) @testable import PoolCLICore
 import PoolFacesTesting
-import PoolPeople
-import PoolPeopleTesting
+@_spi(PoolCLI) import PoolPeople
+@_spi(PoolCLI) import PoolPeopleTesting
 import Synchronization
 import Testing
 
@@ -30,17 +30,44 @@ import Testing
         }, source: "a")
     }
 
+    @Test func aMissingModelSaysToInstallThatModel() {
+        #expect(PoolError.people(.faceModelNotInstalled("desertant")).next.map(\.command) == ["pool people models install desertant"])
+        #expect(PoolError.people(.faceModelNotInstalled("desertant")).hint?.contains("pool people models install desertant") == true)
+        #expect(PoolError.people(.noFaceModel).next.map(\.command) == ["pool people models install sface"])
+    }
+
+    @Test func theOpenModelAPassFallsBackToIsTheFirstInstalledInCatalogOrder() throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "pool-open-model-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        func install(_ id: String, manifest: String, marked: Bool) throws {
+            let folder = directory.appending(path: "FaceModels/\(id)")
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try Data(manifest.utf8).write(to: folder.appending(path: "pool-face-model.json"))
+            if marked { try Data().write(to: folder.appending(path: ".complete")) }
+        }
+        let host = HostInternals(photoLibrary: nil, appleFaceEmbedder: { nil }, config: PoolConfig.standard(directory: directory))
+        #expect(try host.openFaceModel() == nil)
+        // A manifest without the completion mark is no installed model.
+        try install("sface", manifest: #"{"id": "sface", "inputSize": 0, "dimension": 128}"#, marked: false)
+        #expect(try host.openFaceModel() == nil)
+        try install("auraface", manifest: #"{"format": "pool-face-model/9", "id": "auraface", "inputSize": 112, "dimension": 512}"#, marked: true)
+        #expect(throws: FaceModelError.unreadable("pool-face-model.json is pool-face-model/9, which this pool does not read")) { try host.openFaceModel() }
+        // The first in catalog order wins, and its failure is reported though a later one is installed.
+        try install("sface", manifest: #"{"id": "sface", "inputSize": 0, "dimension": 128}"#, marked: true)
+        #expect(throws: FaceModelError.unreadable("pool-face-model.json has no sizes")) { try host.openFaceModel() }
+    }
+
     @Test func resolvePicksTheHostsOwnEmbedder() throws {
         // The host's own config: no open model is installed in the test data folder.
         let config = PoolConfig.standard(directory: PoolData.directory)
         let host = HostInternals(photoLibrary: nil, appleFaceEmbedder: { FixedFaceEmbedder(source: FaceEmbedders.appleSourceID) }, config: config)
-        #expect(try FaceEmbedding(embedders: host.faces, openModel: host.config.makeFaceEmbedder).source == FaceEmbedders.appleSourceID)
-        #expect(try FaceEmbedding(model: FaceEmbedders.apple, embedders: host.faces, openModel: host.config.makeFaceEmbedder).source == FaceEmbedders.appleSourceID)
+        #expect(try FaceEmbedding(embedders: host.faces, openModel: host.openFaceModel).source == FaceEmbedders.appleSourceID)
+        #expect(try FaceEmbedding(model: FaceEmbedders.apple, embedders: host.faces, openModel: host.openFaceModel).source == FaceEmbedders.appleSourceID)
         let without = HostInternals(photoLibrary: nil, appleFaceEmbedder: { nil }, config: config)
-        #expect(throws: PoolError.people(.noFaceModel)) { try FaceEmbedding(model: FaceEmbedders.apple, embedders: without.faces, openModel: without.config.makeFaceEmbedder) }
-        #expect(throws: PoolError.people(.noFaceModel)) { try FaceEmbedding(embedders: without.faces, openModel: without.config.makeFaceEmbedder) }
-        #expect(throws: PoolError.people(.faceModelNotInstalled("sface"))) { try FaceEmbedding(model: "SFace", embedders: without.faces, openModel: without.config.makeFaceEmbedder) }
-        #expect(try FaceEmbedding(model: "feature-print", embedders: without.faces, openModel: without.config.makeFaceEmbedder).source == "feature-print")
+        #expect(throws: PoolError.people(.noFaceModel)) { try FaceEmbedding(model: FaceEmbedders.apple, embedders: without.faces, openModel: without.openFaceModel) }
+        #expect(throws: PoolError.people(.noFaceModel)) { try FaceEmbedding(embedders: without.faces, openModel: without.openFaceModel) }
+        #expect(throws: PoolError.people(.faceModelNotInstalled("sface"))) { try FaceEmbedding(model: "SFace", embedders: without.faces, openModel: without.openFaceModel) }
+        #expect(try FaceEmbedding(model: "feature-print", embedders: without.faces, openModel: without.openFaceModel).source == "feature-print")
     }
 
     @Test func theOpenModelIsAskedForOnlyWithoutMacOSsOwnAndWithoutAnID() throws {

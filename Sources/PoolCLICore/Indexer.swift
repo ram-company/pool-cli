@@ -1,8 +1,9 @@
 public import CoreGraphics
-public import PoolIndexPipeline
+@_spi(PoolCLI) public import PoolIndexPipeline
+@_spi(PoolCLI) import PoolModels
 
 /// PoolKit's indexing pipeline with pool's own error: what the backend, the place names and a job's work throw.
-public typealias Indexer = PoolIndexPipeline.Indexer<PoolError>
+package typealias Indexer = PoolIndexPipeline.Indexer<PoolError>
 
 /// A provider's embedding model: every photo and every search text goes to it.
 struct RemoteBackend: EmbeddingBackend {
@@ -60,7 +61,7 @@ struct PoolErrorEncoder: ImageEncoding {
     func unload() async { await base.unload() }
 }
 
-public final class EmbeddingService: EmbeddingBackend {
+package final class EmbeddingService: EmbeddingBackend {
     public let model: SearchModel
     private let backend: any EmbeddingBackend<PoolError>
 
@@ -76,11 +77,11 @@ public final class EmbeddingService: EmbeddingBackend {
 
     /// The first encoder takes the Neural Engine, a second the GPU (unless the model's install
     /// measured another order on this Mac), a third the CPU.
-    public func imageEncoders(count: Int) async throws(PoolError) -> [any ImageEncoding<PoolError>] {
+    package func imageEncoders(count: Int) async throws(PoolError) -> [any ImageEncoding<PoolError>] {
         try await backend.imageEncoders(count: count)
     }
 
-    public func imageEncoder(_ units: ComputeUnits) async throws(PoolError) -> any ImageEncoding<PoolError> {
+    package func imageEncoder(_ units: ComputeUnits) async throws(PoolError) -> any ImageEncoding<PoolError> {
         try await backend.imageEncoder(units)
     }
 
@@ -89,7 +90,15 @@ public final class EmbeddingService: EmbeddingBackend {
     }
 }
 
+// PoolSources keeps the same check for PoolKit; its package access does not reach pool.
 extension Duration {
+    /// A number of seconds from outside, such as a flag or an HTTP header, as a duration; nil when it is not
+    /// a number, infinite, negative, or too long for a duration's whole seconds.
+    public init?(seconds: Double) {
+        guard seconds.isFinite, seconds >= 0, seconds < 0x1p63 else { return nil }
+        self = .seconds(seconds)
+    }
+
     public var seconds: Double {
         let (seconds, attoseconds) = components
         return Double(seconds) + Double(attoseconds) / 1e18

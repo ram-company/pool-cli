@@ -1,7 +1,9 @@
 import CoreGraphics
 import Foundation
-@testable import PoolCLICore
+@_spi(PoolCLI) @testable import PoolCLICore
 import Testing
+@_spi(PoolCLI) import PoolSearch
+@_spi(PoolCLI) import PoolIndexSQLite
 
 /// Clef's answer giving "shows it" this probability, in Workers AI's wrapping.
 private func clefAnswer(_ probability: Double) -> [String: Any] {

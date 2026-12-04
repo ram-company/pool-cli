@@ -95,6 +95,43 @@ A face becomes a list of numbers (a vector), and two faces of one person have si
 
 When macOS gives no vector, the pass uses an installed open model instead; with none installed it stops with `people.no_face_model`. `--face-model sface` picks one for a pass. Each vector is stored with its source and the revision its model reports. Vectors of different sources or revisions are never compared with each other: groups are made from one model's vectors, the one the last pass read with, and a new revision reads the photos again.
 
+## A face model of your choosing
+
+`pool` can read faces with a model it does not ship: a program of yours that you name in the [settings file](settings.md#a-face-model-of-your-own). The released `pool` starts it for each face pass and speaks with it over stdin and stdout. Names and corrections stay in `people.json`, as with every model. The first such program is `pool-faces-desertant`, in the `pool-kit-faces` package: Desert Ant Labs' Face finds the faces with its own detector and gives each a faceprint, and its `FaceLibrary` groups them.
+
+```json
+{ "faceModels": [{ "id": "desertant", "command": "/usr/local/bin/pool-faces-desertant" }] }
+```
+
+```bash
+pool people models install desertant --accept-license
+```
+
+```bash
+pool index --people --face-model desertant
+```
+
+`pool people models` asks each program what it is, its licence and whether its model is downloaded. `install` refuses without `--accept-license`, prints the licence and its address, and then lets the program download its model into `FaceModels/<id>` in pool's data folder; `remove` lets it delete what it put there. Face comes under Desert Ant Labs' own licence, at [license.desertant.com](https://license.desertant.com): `--accept-license` is you accepting it, and only you add it.
+
+**The program sees your photos.** It runs as you, with everything your user may read, and `pool` does not sandbox it. It gets every picture the face pass reads, the face vectors and the groups. It does not get photo ids, file names, dates, places, the names of people or anything else about your library. What it does with what it gets is up to the program: it could keep it or send it anywhere. Name only a program you trust, from people you trust, and read its licence. Removing the entry stops `pool` from starting it.
+
+Its vectors are stored under the entry's `id`, so renaming the entry is a new model and reads the photos again. So do a new `revision` in its hello and a changed `command` or `arguments`, so another model under the same id never mixes its vectors with the old ones. A pass starts the program once, before it waits for the index lock, and ends it when the pass ends; with `--watch` each pass reads the settings file and starts it again, so an entry you remove gets no more photos and the run stops with `config.invalid`. Ctrl-C ends the program at once, during an install or a grouping too, and nothing it was doing is saved. Search, `pool people` and the listings read the stored faces and groups and never start it, and neither does the background service, which never reads faces. When the program is missing, exits, prints something that is not the protocol or does not answer in time, the pass stops with `people.connector_missing`, `people.connector_failed` or `people.connector_timed_out`, keeps the faces read so far, and quotes the last line the program wrote on stderr. A grouping that fails leaves the groups as they were. Until a pass has read as many photos with the new launch, the groups made from the old vectors stay as they are, with their numbers: a program only ever groups the vectors it made, and no other grouping would make the same groups. A program that groups nothing itself is grouped by pool, which gates its faces by size, turn and `confidence` but not by `quality`, since that is on the program's own scale or left out.
+
+`pool-faces-desertant` loads the model once per run. When it does, the library asks Desert Ant Labs (`events.desertant.com`) for a licence unless one it stored earlier still covers the model. The request carries an install id the library makes, the app's id, the platform and the model's and the SDK's versions; never a photo, a face or a faceprint.
+
+### The protocol, `pool-faces/1`
+
+One JSON object per line, both ways; stdout carries only protocol lines and stderr is the program's own. A request is `{"id": 7, "method": "read", ...}`; the answer is `{"id": 7, "result": {...}}` or `{"id": 7, "error": {"message": "..."}}`, in any order. An `install` may send `{"id": 2, "progress": 0.4}` lines before its answer. Fields a side does not know are ignored; any other change is `pool-faces/2`.
+
+| Method | Request | Result |
+|---|---|---|
+| `hello`, always first | `protocol`, `directory`: the one folder the program keeps its files in (pool makes it, mode 0700) | `protocol`, `name`, `summary`, `license`, `licenseURL`, `revision` (a new one reads every photo again), `grouper` (the grouping's signature; left out when pool should group), `installed`, `concurrency` (reads at once, 1 to 16) |
+| `read` | `image`: a PNG pool wrote, upright, sRGB, 1200 px on the short side, removed once answered | `faces`: each a `box` (share of the picture, origin top left), `confidence`, and optionally `quality`, `roll`, `yaw`, `pitch`, `sharpness`, `eyeOpenness` and `vector` |
+| `group` | `faces`: `id`, `photo` (a row number that tells faces of one photo apart), `confidence`, `quality`, `vector`; `said`: what you said, every name replaced by a token (`l1`, `l2`) | `groups`: lists of face ids |
+| `install`, `remove` | nothing | nothing |
+
+`pool` waits 15 s for `hello`, 2 minutes for a `read`, 30 minutes for a `group`, a minute for `remove`, and 2 minutes between an `install`'s progress lines. A `read` answered with an error leaves that photo for the next run.
+
 ## Grouping
 
 Grouping is exact and repeatable: the same faces give the same groups whatever order they come in.

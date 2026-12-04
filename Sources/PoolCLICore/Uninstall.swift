@@ -1,4 +1,5 @@
 public import Foundation
+@_spi(PoolCLI) import PoolIndexSQLite
 
 /// Folders pool writes under the temporary directory, by the prefix of their names.
 public enum TemporaryFolders: Sendable {

@@ -1,9 +1,10 @@
 import ArgumentParser
 import Darwin
 import Foundation
-import PoolCLICore
+@_spi(PoolCLI) import PoolCLICore
 import PoolPhotosSPI
 import PoolProcessSPI
+import PoolTerminalUI
 import PoolVisionSPI
 import Synchronization
 
@@ -25,6 +26,13 @@ struct Pool: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "pool",
         abstract: "Search the photo library on this Mac by what photos show, when and where they were taken.",
+        discussion: """
+            To try pool without touching the real index or settings, point both at a folder of their own and add a folder of \
+            images before the first index, so Photos stays out: with POOL_DATABASE unset, POOL_DATA=/tmp/pool-try \
+            POOL_CONFIG=/tmp/pool-try/config.json pool sources add <folder>, then the same with pool index. POOL_DATA moves everything pool keeps (index, models, \
+            places, keys), so the first index there downloads the search model again; POOL_CONFIG moves the settings file, \
+            which `pool config set` and `pool telemetry disable` write.
+            """,
         version: ToolVersion.current ?? "unknown",
         subcommands: [
             SearchCommand.self, SimilarCommand.self, ShowCommand.self, SheetCommand.self, ExportCommand.self,
@@ -33,6 +41,20 @@ struct Pool: AsyncParsableCommand {
             PlacesCommand.self, CategoriesCommand.self, AlbumsCommand.self, ConfigCommand.self, TelemetryCommand.self, ProvidersCommand.self, KeysCommand.self, DescribersCommand.self, DecidersCommand.self, LabelCommand.self, PeopleCommand.self, EventsCommand.self, DoctorCommand.self, CommandsCommand.self, SkillCommand.self, UninstallCommand.self,
         ],
     )
+
+    /// Bare `pool`.
+    func run() async throws {
+        print(try welcome(onTerminal: isatty(STDOUT_FILENO) == 1), terminator: "")
+    }
+
+    /// The welcome screen on a terminal; elsewhere the help, as `--help` prints it.
+    func welcome(onTerminal: Bool) throws -> String {
+        guard onTerminal else { throw CleanExit.helpRequest(self) }
+        var window = winsize()
+        let columns = ioctl(STDOUT_FILENO, TIOCGWINSZ, &window) == 0 && window.ws_col > 0 ? Int(window.ws_col) : 80
+        let colour = WelcomeScreen.colour(environment: ProcessInfo.processInfo.environment)
+        return WelcomeScreen.text(columns: columns, colour: colour, version: ToolVersion.current)
+    }
 
     /// Every command by name, for saying which one a refused line was for.
     static let tree = node(of: Pool.self)
@@ -275,8 +297,8 @@ struct PhotoFilters: ParsableArguments {
         query.caption = caption
         if withLocation, withoutLocation { throw .query(.invalidArgument("--with-location and --without-location exclude each other")) }
         query.hasLocation = withLocation ? true : withoutLocation ? false : nil
-        query.minimumDuration = minDuration
-        query.maximumDuration = maxDuration
+        query.minimumDuration = try Self.length(minDuration, flag: "--min-duration")
+        query.maximumDuration = try Self.length(maxDuration, flag: "--max-duration")
         if let orientation {
             guard let value = PhotoQuery.Orientation(rawValue: orientation) else {
                 throw .query(.invalidArgument("Unknown orientation \(orientation); use landscape, portrait or square."))
@@ -288,6 +310,12 @@ struct PhotoFilters: ParsableArguments {
             value == PhotoLibrarySource.sourceID || value.hasPrefix(AssetSources.folderIDPrefix) ? value : FolderSource.id(forPath: value)
         })
         do throws(QueryError) { try query.requireNoConflicts() } catch { throw PoolError(error) }
+    }
+
+    private static func length(_ seconds: Double?, flag: String) throws(PoolError) -> Duration? {
+        guard let seconds else { return nil }
+        guard let length = Duration(seconds: seconds) else { throw .query(.invalidArgument("\(flag) takes a number of seconds from 0.")) }
+        return length
     }
 }
 
@@ -337,8 +365,8 @@ struct RankingOptions: ParsableArguments {
     @Flag(help: "Fold near-duplicates (bursts, retakes) so every result differs.")
     var distinct = false
 
-    @Flag(help: "Rank by the text in the photos (`pool index --read-text`) as well as the image model. Photos with words are then ordered by `fusion`; `score` stays the image's similarity, so scores are not in order.")
-    var hybrid = false
+    @Flag(inversion: .prefixedNo, help: "Rank by the text in the photos (`pool index --read-text`) as well as the image model: photos with words are then ordered by `fusion`, and `score` stays the image's similarity, so scores are not in order. A text search does so by itself once text was read in any photo; --hybrid asks for it before that too, and --no-hybrid never ranks by words.")
+    var hybrid: Bool?
 
     @Option(help: ArgumentHelp("The order of results.", valueName: "relevance|newest|oldest"))
     var sort: String?
@@ -346,7 +374,7 @@ struct RankingOptions: ParsableArguments {
     @Flag(help: "Search what is indexed so far instead of failing while indexing.")
     var partial = false
 
-    var isEmpty: Bool { excluded.isEmpty && !distinct && !hybrid && minScore == nil && sort == nil && !partial }
+    var isEmpty: Bool { excluded.isEmpty && !distinct && hybrid == nil && minScore == nil && sort == nil && !partial }
 
     func apply(to query: inout PhotoQuery) throws(PoolError) {
         query.minimumScore = minScore
@@ -358,25 +386,27 @@ struct RankingOptions: ParsableArguments {
         }
         query.excludedTexts = excluded
         query.distinct = distinct
-        query.hybrid = hybrid
+        query.hybrid = hybrid == true
         query.allowPartial = partial
     }
 }
 
+/// Unconditional, so `--limit -5` is a number out of range rather than a missing value followed by an option.
 struct PageOptions: ParsableArguments {
-    @Option(help: ArgumentHelp("How many to return.", valueName: "n"))
+    static let limitHelp = "1 to \(Paging.limits.upperBound)"
+    static let offsetHelp = "Skip this many, 0 to \(Paging.offsets.upperBound)."
+
+    @Option(parsing: .unconditional, help: ArgumentHelp("How many to return, \(limitHelp).", valueName: "n"))
     var limit = 50
 
-    @Option(help: ArgumentHelp("Skip this many.", valueName: "n"))
+    @Option(parsing: .unconditional, help: ArgumentHelp(offsetHelp, valueName: "n"))
     var offset = 0
 
     /// The page of a listing that reads everything it lists, and the command for the next page when one is left.
     func page<Item>(of all: [Item], _ noun: String) throws(PoolError) -> (items: [Item], next: [Next]) {
-        guard (1...10_000).contains(limit) else { throw .query(.limitOutOfRange(limit)) }
-        guard offset >= 0 else { throw .query(.invalidArgument("--offset cannot be negative.")) }
+        try Paging.check(limit: limit, offset: offset)
         let items = Array(all.dropFirst(offset).prefix(limit))
-        guard offset + items.count < all.count else { return (items, []) }
-        return (items, [Next(Argv.rerun(setting: "--offset", to: "\(offset + items.count)"), why: "The next page of \(all.count) \(noun).")])
+        return (items, Next.page(offset: offset, shown: items.count, of: all.count, noun))
     }
 }
 
@@ -406,8 +436,9 @@ struct ListingOptions: ParsableArguments {
 
     func query(for command: String) throws(PoolError) -> PhotoQuery {
         guard ranking.isEmpty else {
-            throw .query(.invalidArgument("`\(command)` lists; --not, --distinct, --hybrid, --min-score, --sort and --partial belong to `pool search`."))
+            throw .query(.invalidArgument("`\(command)` lists; --not, --distinct, --hybrid, --no-hybrid, --min-score, --sort and --partial belong to `pool search`."))
         }
+        try Paging.check(limit: page.limit, offset: page.offset)
         var query = PhotoQuery()
         try photos.apply(to: &query)
         try region.apply(to: &query)
@@ -423,7 +454,10 @@ enum Dates {
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.timeZone = .current
         formatter.dateFormat = "yyyy-MM-dd"
-        guard let date = formatter.date(from: text) else { throw .query(.invalidDate(text)) }
+        // The formatter alone also takes other separators, such as 2024/06/15.
+        guard text.wholeMatch(of: /\d{4}-\d{2}-\d{2}/) != nil, let date = formatter.date(from: text) else {
+            throw .query(.invalidDate("\(text) is not a date: dates are YYYY-MM-DD."))
+        }
         return date
     }
 }
@@ -523,26 +557,31 @@ func printFailure(_ error: PoolError, next extra: [Next] = []) {
 }
 
 /// A listing in the format asked: one document, one item a line, one id a line, or the command's own table.
-/// `more` is the next page of a listing `PageOptions.page(of:_:)` cut.
+/// `more` is the next page of the listing (`Next.page`), which every text format names on stderr.
 func printList<Item: Encodable>(
     _ schema: String, _ items: [Item], totalCount: Int? = nil, extra: (any Encodable)? = nil, next: [Next] = [], more: [Next] = [],
     format: Format, id: (Item) -> String, table: () -> Void,
 ) {
-    let next = next + more
     switch format {
     case .json:
         if let extra {
-            print(Output.list(schema, items, totalCount: totalCount, extra: extra, next: next))
+            print(Output.list(schema, items, totalCount: totalCount, extra: extra, next: next + more))
         } else {
-            print(Output.list(schema, items, totalCount: totalCount, next: next))
+            print(Output.list(schema, items, totalCount: totalCount, next: next + more))
         }
     case .ndjson: for item in items { print(Output.json(item)) }
     case .ids: for item in items { print(id(item)) }
-    case .table:
-        table()
-        // The command's own table says its other steps; a page cut short must say so too.
-        printNext(more)
+    case .table: table()
     }
+    printError(listFooter(shown: items.count, of: totalCount, page: more, format: format))
+}
+
+/// What a text format says on stderr about a page that left items out: stdout keeps the items alone,
+/// and a table also says how many it showed. The JSON document carries `totalCount` and `next` itself.
+func listFooter(shown: Int, of total: Int?, page: [Next], format: Format) -> String {
+    guard format != .json else { return "" }
+    let count = format == .table && shown < (total ?? shown) ? "\(shown) of \(total ?? shown) shown\n" : ""
+    return count + page.map { "next: \(Output.terminalSafe($0.command))  (\(Output.terminalSafe($0.why)))\n" }.joined()
 }
 
 /// `--place` names that were taken to mean another spelling or several places, for a listing's document.
@@ -554,8 +593,8 @@ struct Resolved: Encodable {
     let filterCoverage: [FilterCoverageRow]?
 
     init(_ query: PhotoQuery, coverage: [FilterCoverage] = []) {
-        resolved = query.resolvedPlaces.isEmpty ? nil : query.resolvedPlaces.map(ResolvedPlaceRow.init)
-        resolvedFilters = query.resolvedFilters.isEmpty ? nil : query.resolvedFilters.map(ResolvedFilterRow.init)
+        resolved = query.resolution.resolvedPlaces.isEmpty ? nil : query.resolution.resolvedPlaces.map(ResolvedPlaceRow.init)
+        resolvedFilters = query.resolution.resolvedFilters.isEmpty ? nil : query.resolution.resolvedFilters.map(ResolvedFilterRow.init)
         filterCoverage = coverage.isEmpty ? nil : coverage.map(FilterCoverageRow.init)
     }
 }
@@ -575,7 +614,8 @@ func printResolved(_ places: [ResolvedPlace]) {
 
 func printResolvedFilters(_ filters: [ResolvedFilter]) {
     for filter in filters.map(ResolvedFilterRow.init) {
-        let means = filter.means.isEmpty ? "nothing the index holds" : filter.means.joined(separator: "; ")
+        let means = filter.outline == true ? "the outline of \(filter.means.joined(separator: "; "))"
+            : filter.means.isEmpty ? "nothing the index holds" : filter.means.joined(separator: "; ")
         printError("note: \(filter.filter) \(Output.terminalSafe(filter.asked)) was taken for \(Output.terminalSafe(means))\n")
     }
 }
@@ -586,36 +626,30 @@ func makeStore(model id: String? = nil) throws(PoolError) -> (PhotoStore, Embedd
 }
 
 /// `rows` are the results as printed, by default without what the index holds beside them.
-func printMatches(_ results: SearchResults, rows: [MatchRow]? = nil, offset: Int = 0, format: Format) {
+/// With `understood`, `arguments` are the command a later page runs (default: as typed) and `more` comes after the rest of `next`.
+func printMatches(
+    _ results: SearchResults, rows: [MatchRow]? = nil, offset: Int = 0, format: Format, understood: UnderstoodDocument? = nil,
+    arguments: [String]? = nil, more: [Next] = [],
+) {
     let rows = rows ?? results.matches.map { MatchRow($0) }
-    var next = [Next]()
-    let shown = offset + rows.count
-    let document = SearchDocument(results, rows: rows)
+    let (document, next, page) = searchPage(results, rows: rows, offset: offset, arguments: arguments ?? Argv.typed, understood: understood, more: more)
     let ranked = document.ranked
-    if !rows.isEmpty, results.hasMore {
-        next.append(Next(
-            Argv.rerun(setting: "--offset", to: "\(shown)"),
-            why: ranked ? "The next page; all \(results.totalCount) photos that pass the filters are ranked, so later pages match less." : "The next page of \(results.totalCount) matches."))
-    }
-    if results.partial {
-        next.append(Next("pool status", why: "The index is still growing; later searches find more."))
-    }
     switch format {
     case .json:
         print(Output.envelope("pool.search/1", document, next: next))
-    case .ndjson:
-        for row in rows { print(Output.json(row)) }
-    case .ids:
-        for row in rows { print(row.id) }
+    case .ndjson, .ids:
+        for row in rows { print(format == .ids ? row.id : Output.json(row)) }
+        printError(listFooter(shown: rows.count, of: results.totalCount, page: rows.isEmpty ? next : page, format: format))
     case .table:
         Table.print(rows)
         let note = results.partial ? " (index \(results.coverage.embedded)/\(results.coverage.total), partial)" : ""
         let count = ranked ? "\(rows.count) shown, ranked from \(results.totalCount) photos" : "\(rows.count) of \(results.totalCount) matches"
         printError("\(count)\(note)\n")
+        if let understood { printUnderstood(understood) }
         printCoverage(results.filterCoverage)
         printResolved(results.resolved)
-        // With nothing found, what each name was taken for says whether the name or the photos are missing.
-        if rows.isEmpty { printResolvedFilters(results.resolvedFilters) }
+        // With nothing found, what each name was taken for says whether the name or the photos are missing; an outline always says so.
+        printResolvedFilters(rows.isEmpty ? results.resolvedFilters : results.resolvedFilters.filter { $0.outline == true })
         printNext(next)
     }
 }
@@ -628,6 +662,48 @@ func printDone(_ message: String, format: Format, next: [Next] = []) {
     }
     struct Done: Encodable { let message: String }
     print(Output.envelope("pool.done/1", Done(message: message), next: next))
+}
+
+/// The document of a page of matches and its `next` steps; `arguments` are the command a later page runs.
+func searchPage(
+    _ results: SearchResults, rows: [MatchRow], offset: Int, arguments: [String], understood: UnderstoodDocument?, more: [Next],
+) -> (document: SearchDocument, next: [Next], page: [Next]) {
+    let shown = offset + rows.count
+    var document = SearchDocument(results, rows: rows)
+    document.understood = understood
+    var page = [Next]()
+    if !rows.isEmpty, results.hasMore, Paging.offsets.contains(shown) {
+        page.append(Next(
+            Argv.rerun(setting: "--offset", to: "\(shown)", in: arguments),
+            why: document.ranked ? "The next page; all \(results.totalCount) photos that pass the filters are ranked, so later pages match less." : "The next page of \(results.totalCount) matches."))
+    }
+    var next = page
+    if results.partial {
+        next.append(Next("pool status", why: "The index is still growing; later searches find more."))
+    }
+    // Nothing found among the photos a job has read: the job is what can find more.
+    if rows.isEmpty {
+        for row in results.filterCoverage.map(FilterCoverageRow.init) where row.covered < row.of && !next.contains(where: { $0.command == row.job }) {
+            // The face pass leaves screenshots out unless its scope asks for them.
+            let job = row.filter == "--alone" && arguments.contains("--screenshot") ? row.job + " --screenshot" : row.job
+            next.append(Next(job, why: "\(row.filter) only saw \(row.covered) of \(row.of) photos; this job reads the rest, then search again. Ask the person first: it can take long."))
+        }
+        if arguments.contains(where: { $0 == "--min-score" || $0.hasPrefix("--min-score=") }) {
+            next.append(Next(
+                Argv.rerun(dropping: "--min-score", in: arguments),
+                why: "No photo scored above --min-score. Text scores run about 0 to 0.2: look at where matches stop before setting one."))
+        }
+    }
+    return (document, next + more, page)
+}
+
+func printUnderstood(_ understood: UnderstoodDocument) {
+    for candidate in understood.candidates {
+        let flags = candidate.flags.map { " -> " + $0.map(Argv.quoted).joined(separator: " ") } ?? ""
+        let state = candidate.reason.map { "\(candidate.state.rawValue), \($0)" } ?? candidate.state.rawValue
+        printError("understood: \(Output.terminalSafe(candidate.text))\(Output.terminalSafe(flags))  (\(state))\n")
+    }
+    if understood.candidates.isEmpty { printError("understood: nothing; searched as typed\n") }
 }
 
 func printNext(_ next: [Next]) {

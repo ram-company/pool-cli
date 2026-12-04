@@ -1,4 +1,7 @@
 public import Foundation
+@_spi(PoolCLI) import PoolIndex
+@_spi(PoolCLI) import PoolSearch
+@_spi(PoolCLI) import PoolPeople
 
 /// Versioned JSON envelopes; a schema changes only with a new version, except for an added field a reader may ignore.
 public enum Output: Sendable {
@@ -132,8 +135,15 @@ public struct Next: Sendable, Hashable, Codable {
         Argv.quoted(URL.temporaryDirectory.appending(path: name).path)
     }
 
+    /// The command for the page after `shown` items from `offset`, when `total` holds more.
+    public static func page(offset: Int, shown: Int, of total: Int, _ noun: String, in arguments: [String] = Argv.typed) -> [Next] {
+        // Past the last offset a page may start at, there is no page to offer.
+        guard offset + shown < total, Paging.offsets.contains(offset + shown) else { return [] }
+        return [Next(Argv.rerun(setting: "--offset", to: "\(offset + shown)", in: arguments), why: "The next page of \(total) \(noun).")]
+    }
+
     /// A search of the first album that holds photos; an empty one would return nothing.
-    public static func albumSearch(in albums: [AlbumSummary]) -> Next? {
+    @_spi(PoolCLI) public static func albumSearch(in albums: [AlbumSummary]) -> Next? {
         albums.first { $0.count > 0 }.map { album in
             // `--album=Title`: a shared album someone else named "--json" must stay a value.
             Next("pool search --album=\(Argv.quoted(album.title)) --limit 20", why: "Lists those photos; add text to search inside them.")
@@ -197,6 +207,8 @@ public struct SearchDocument: Sendable, Encodable {
     public let filterCoverage: [FilterCoverageRow]?
     public let resolved: [ResolvedPlaceRow]?
     public let resolvedFilters: [ResolvedFilterRow]?
+    /// What `--understand` read in the search text; absent without it.
+    public var understood: UnderstoodDocument?
 
     public init(_ results: SearchResults, rows: [MatchRow]) {
         matches = rows
@@ -220,12 +232,15 @@ public struct ResolvedFilterRow: Sendable, Hashable, Encodable {
     public var means: [String]
     /// The person's id, or each album's.
     public var ids: [String]?
+    /// True when a `--place` name nothing is filed under (a district) was taken for its real outline.
+    public var outline: Bool?
 
     public init(_ resolved: ResolvedFilter) {
         filter = "--" + resolved.filter.rawValue
         asked = resolved.asked
         means = resolved.means
         ids = resolved.ids
+        outline = resolved.outline
     }
 }
 
@@ -265,12 +280,12 @@ public struct MatchRow: Sendable, Hashable, Codable {
     /// With `--words` or `--hybrid`, the piece of its read text that holds the words asked about.
     public var textMatch: String?
 
-    public init(_ match: Match, evidence: PhotoEvidence? = nil) {
+    @_spi(PoolCLI) public init(_ match: Match, evidence: PhotoEvidence? = nil) {
         id = match.photo.id
         date = match.photo.creationDate
         localDate = match.photo.creationDate?.formatted(Date.ISO8601FormatStyle(timeZone: .current).timeZoneSeparator(.colon))
         kind = match.photo.kind.rawValue
-        duration = match.photo.duration > 0 ? (match.photo.duration * 10).rounded() / 10 : nil
+        duration = match.photo.duration > .zero ? (match.photo.duration.seconds * 10).rounded() / 10 : nil
         latitude = match.photo.location?.latitude
         longitude = match.photo.location?.longitude
         score = match.score.map { ($0 * 10_000).rounded() / 10_000 }
@@ -278,7 +293,7 @@ public struct MatchRow: Sendable, Hashable, Codable {
         area = match.area?.index
         areaName = match.area?.name
         meters = match.area?.meters
-        moment = match.moment.map { ($0 * 10).rounded() / 10 }
+        moment = match.moment.map { ($0.seconds * 10).rounded() / 10 }
         favorite = match.photo.isFavorite
         screenshot = match.photo.isScreenshot
         event = match.photo.event
@@ -304,7 +319,7 @@ extension String {
 
 extension AreaSearch {
     /// The input GeoJSON with each feature's `properties.pool` set to its result.
-    public static func geoJSON(_ collection: AreaCollection, results: [AreaResult]) -> String {
+    @_spi(PoolCLI) public static func geoJSON(_ collection: AreaCollection, results: [AreaResult]) -> String {
         let features: [Any] = zip(collection.features, results).map { data, result in
             var feature = ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any]) ?? [:]
             var properties = feature["properties"] as? [String: Any] ?? [:]

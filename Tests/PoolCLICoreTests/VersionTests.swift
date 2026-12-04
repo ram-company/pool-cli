@@ -1,5 +1,5 @@
 import Foundation
-import PoolCLICore
+@_spi(PoolCLI) import PoolCLICore
 import Testing
 
 @Suite(.hermetic) struct VersionTests {

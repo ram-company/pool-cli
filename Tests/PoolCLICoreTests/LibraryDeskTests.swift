@@ -1,8 +1,9 @@
 import CoreGraphics
 import Foundation
-@testable import PoolCLICore
-import PoolSourcesTesting
+@_spi(PoolCLI) @testable import PoolCLICore
+@_spi(PoolCLI) import PoolSourcesTesting
 import Testing
+@_spi(PoolCLI) import PoolIndexSQLite
 
 @Suite(.hermetic) struct LibraryDeskTests {
     let store: PhotoStore

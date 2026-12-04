@@ -3,7 +3,7 @@
 This page sets up `pool` on a Mac and connects a coding agent to it. It is written so an agent can follow it too: paste this into yours.
 
 ```text
-Set up pool on this Mac following https://raw.githubusercontent.com/ram-company/pool-cli/main/.docs/installation.md
+Set up pool on this Mac following https://pool.day/cli/install.md
 ```
 
 `pool` needs a Mac with Apple silicon on macOS 26 or later.
@@ -89,10 +89,10 @@ Reading the people the person named in Photos, and faster indexing, also need Fu
 ## The install script
 
 ```bash
-curl -fsSL https://github.com/ram-company/pool-cli/releases/latest/download/install.sh | bash
+curl -fsSL https://pool.day/cli/install | bash
 ```
 
-- The script is a file of each release, so what you run is the installer that release was tested with.
+- `pool.day/cli/install` redirects to the latest release's own `install.sh`. The script is a file of each release, so what you run is the installer that release was tested with.
 - It installs into `~/.local` without sudo: the program in `~/.local/share/pool` and the link `~/.local/bin/pool`. `POOL_INSTALL_PREFIX` picks another place, and `POOL_VERSION` another release than the latest: `curl -fsSL https://github.com/ram-company/pool-cli/releases/download/v0.1.3/install.sh | POOL_VERSION=0.1.3 bash`.
 - It installs nothing unless the download matches its checksum and is signed by Random Access Memories Co. Every release is notarized by Apple.
 - When the folder with the link is not on your `PATH`, it prints the line to add.

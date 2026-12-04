@@ -25,7 +25,7 @@ pool search "a receipt from a restaurant" --limit 30
 pool search "a dog on a beach" --from 2026-06-01 --to 2026-09-01 --near 38.72,-9.14 --radius 5km
 PHOTO_ID=$(pool search "a dog on a beach" --limit 1 --format ids)
 pool similar "$PHOTO_ID"
-pool sheet $(pool search "sunset over the sea" --limit 12 --format ids) --out "$TMPDIR/pool-sheet.jpg"
+pool search "sunset over the sea" --limit 12 --format ids | pool sheet - --out "$TMPDIR/pool-sheet.jpg"
 ```
 
 - Write search text as a short caption, in English. Give several short wordings in one search (`pool search "a dog on a beach" "a puppy by the sea"`): their average beats one long query.
@@ -35,7 +35,7 @@ pool sheet $(pool search "sunset over the sea" --limit 12 --format ids) --out "$
 ## Output contract
 
 - Piped output is one JSON document: `{schema, success, data, next?}`, or an error with a stable `code`, a `hint` and the commands that fix it in `next`.
-- `--format ids` prints one id a line, to hand photos from one command to the next.
+- `--format ids` prints one id a line; pipe it to `-` to hand photos to the next command (`… --format ids | pool show -`). Never `$(…)`: a folder photo's id is its path, and the shell splits it at spaces.
 - Exit codes: 0 ok, 1 error, 3 Photos access, 4 still indexing, 64 bad arguments.
 - `pool commands --summary` lists every command and option in about 20 KB.
 

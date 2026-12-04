@@ -1,9 +1,12 @@
 import Foundation
-@testable import PoolCLICore
+@_spi(PoolCLI) @testable import PoolCLICore
 import PoolFacesTesting
-import PoolPeopleTesting
+@_spi(PoolCLI) import PoolPeopleTesting
 import Synchronization
 import Testing
+@_spi(PoolCLI) import PoolPeople
+@_spi(PoolCLI) import PoolFaces
+@_spi(PoolCLI) import PoolIndexSQLite
 
 let madeUpSource = FaceEmbedders.appleSourceID
 

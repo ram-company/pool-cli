@@ -1,11 +1,12 @@
 import CoreGraphics
 import Foundation
 import ImageIO
-@testable import PoolCLICore
-import PoolCategoriesTesting
-import PoolPlacesTesting
+@_spi(PoolCLI) @testable import PoolCLICore
+@_spi(PoolCLI) import PoolCategoriesTesting
+@_spi(PoolCLI) import PoolPlacesTesting
 import Testing
 import UniformTypeIdentifiers
+@_spi(PoolCLI) import PoolModels
 
 /// Each image's average colour as its vector, so a stored vector says which image it was made from.
 struct ColorBackend: EmbeddingBackend {
@@ -148,7 +149,7 @@ struct ColorBackend: EmbeddingBackend {
         #expect(try await indexer.labelCategories(screenshots: screenshots, photoHead: photoHead) == 2)
         #expect(try store.categories(minimumSize: 1).map(\.category).sorted() == ["Food", "Receipt"])
         // The photo the photo head called a screenshot, and the grey one nobody labels, wait under this version.
-        #expect(try store.pendingCategories(version: "head1|zs1|photo3", screenshotsOnly: false, limit: 10).count == 2)
+        #expect(try store.pendingCategories(version: "head1|zs1|photo3", screenshotsOnly: false, after: 0, limit: 10).count == 2)
     }
 
     @Test func aScreenshotHeadFailureReadsAsTheModelFailingToLoad() async throws {

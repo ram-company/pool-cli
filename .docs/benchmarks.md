@@ -202,6 +202,24 @@ Reading the text itself is not the limit. 454 screenshots already on the Mac, re
 
 Photos keeps every copy it downloads.
 
+## Background wakes
+
+How much a short background wake gets done, so a change to the pass can be compared. `pool bench --background 1,2,4,8,0 --count 3000` indexes 3,000 generated 1536 × 1152 JPEGs (kept in a temp folder between runs) through PoolKit's `PhotoIndex` with an iPhone's settings: one encoder that never uses the GPU, 10 workers per lane. Each budget runs on a fresh index after the model is loaded once, and is cancelled when its time is up; 0 runs to the end, then one more pass with nothing to do. Two runs each on the Mac above, 30 November 2026, other work running beside them:
+
+| Budget | Photos per granted second, before the one-writer change | After | Cancel to return, before | After |
+|---|---|---|---|---|
+| 1 s | 96, 144 | 144, 96 | 45, 94 ms | 163, 12 ms |
+| 2 s | 192, 192 | 192, 168 | 5, 5 ms | 218, 25 ms |
+| 4 s | 204, 204 | 204, 180 | 5, 6 ms | 13, 25 ms |
+| 8 s | 210, 204 | 192, 192 | 6, 56 ms | 16, 11 ms |
+| to the end | 210, 201 | 206, 205 | | |
+| a pass with nothing to do | 132, 265 ms | 166, 147 ms | | |
+
+- **Yield did not change** beyond run-to-run noise: a batch is 48 photos, so a 1 s budget commits two or three batches.
+- **Cancel to return now includes closing the database**: the pass returns only once its writer has let go, after SQLite's checkpoint on close, and nothing is written after the cancel. Before, the pass could return while an encoded batch was still to be written.
+- **A pass with nothing to do never loads the model**, before and after.
+- The first model load at a new path took 28 s (27.7 and 27.9 s), as the Neural Engine specialises the model; later loads took 0.1 s.
+
 ## Labellers
 
 Three decision models were compared as labellers for [`pool label`](labels.md), on 300 public screenshots from the intent benchmark's controlled-source slice (five surfaces, 60 each):

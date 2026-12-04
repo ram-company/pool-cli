@@ -1,4 +1,5 @@
 public import Foundation
+@_spi(PoolCLI) import PoolSources
 
 extension ImageFailure {
     /// Stable, for scripts and agents: what `pool export` lists beside a photo it could not load.
@@ -10,6 +11,7 @@ extension ImageFailure {
         case .cancelled: "cancelled"
         case .unreadable: "image.unreadable"
         case .notAnswering: "source.not_answering"
+        @unknown default: "image.unreadable"
         }
     }
 
@@ -22,6 +24,7 @@ extension ImageFailure {
         case .unreadable(let reason): reason
         case .notAnswering(let path):
             "The file \(path) did not open within \(FolderSource.answerLimit.components.seconds) s: most likely macOS is asking at the Mac whether pool may read its folder, and nobody has answered."
+        @unknown default: "It could not be loaded."
         }
     }
 }
@@ -66,6 +69,14 @@ public enum PoolError: Error, Sendable, Hashable {
         case storeUnreadable(String)
         /// The command draws on a terminal, and there is none.
         case noTerminal
+        /// The program a face model of the settings names is not there or cannot run: its id and command.
+        case connectorMissing(String, command: String)
+        /// The program exited, or said something that is not `pool-faces/1`: its id and what happened.
+        case connectorFailed(String, reason: String)
+        /// The program gave no answer in time: its id, the request and the seconds waited.
+        case connectorTimedOut(String, request: String, seconds: Int)
+        /// A face model's own licence, which only the person accepts: its id, licence and where to read it.
+        case licenseNotAccepted(String, license: String, url: String?)
     }
 
     public typealias AccessFailure = SourceError.AccessFailure
@@ -96,6 +107,7 @@ public enum PoolError: Error, Sendable, Hashable {
         case .refused(let reason): .change(.refused(reason))
         case .declined: .change(.declined)
         case .failed(let reason): .change(.failed(reason))
+        @unknown default: .change(.failed(String(describing: failure)))
         }
     }
 
@@ -105,6 +117,7 @@ public enum PoolError: Error, Sendable, Hashable {
         case .unreadable(let reason): .io(reason)
         case .notAnswering(let path): .notAnswering(path)
         case .unknownSource(let id): .io("Unknown source \(id)")
+        @unknown default: .io(String(describing: error))
         }
     }
 
@@ -118,13 +131,16 @@ public enum PoolError: Error, Sendable, Hashable {
         case .unknownPerson(let id, let known): .query(.unknownName(.person, id, known: known))
         case .invalid(let reason): .query(.invalidArgument(reason))
         case .storeUnreadable(let reason): .people(.storeUnreadable(reason))
-        case .unwritable(let reason): .io(reason)
+        case .unwritable(let reason), .locked(let reason): .io(reason)
+        @unknown default: .io(String(describing: error))
         }
     }
 
     public init(_ error: FaceModelError) {
         self = switch error {
         case .unreadable(let reason): .model(.loadFailed(reason))
+        case .readFailed(let reason): .io(reason)
+        @unknown default: .io(String(describing: error))
         }
     }
 
@@ -133,6 +149,7 @@ public enum PoolError: Error, Sendable, Hashable {
         case .unreadable(let reason): .io(reason)
         case .downloadFailed(let reason): .model(.downloadFailed(reason))
         case .cancelled: .cancelled
+        @unknown default: .io(String(describing: error))
         }
     }
 
@@ -145,6 +162,7 @@ public enum PoolError: Error, Sendable, Hashable {
         case .cancelled: .cancelled
         case .unknownName(let name, let value, let known): .query(.unknownName(NameKind(name), value, known: known))
         case .ambiguousAlbum(let title, let ids): .change(.ambiguousAlbum(title, ids: ids))
+        @unknown default: .io(String(describing: error))
         }
     }
 
@@ -159,6 +177,7 @@ public enum PoolError: Error, Sendable, Hashable {
         case .screenshotLabeler(let error): PoolError(error)
         case .failed(let error): error
         case .cancelled: .cancelled
+        @unknown default: .io(String(describing: error))
         }
     }
 
@@ -170,12 +189,13 @@ public enum PoolError: Error, Sendable, Hashable {
         case .conflict(.durationsCrossed): .query(.invalidArgument("--min-duration is above --max-duration, so no video can match"))
         case .conflict(.aloneWithoutPeople): .query(.invalidArgument("--alone needs --person: it leaves out photos that show anyone but the people named"))
         case .limitOutOfRange(let limit): .query(.limitOutOfRange(limit))
-        case .offsetOutOfRange: .query(.invalidArgument("--offset must be between 0 and 100000"))
-        case .fromNotBeforeTo: .query(.invalidDate("--from is not before --to (--to is exclusive)"))
+        case .offsetOutOfRange(let offset): .query(.offsetOutOfRange(offset))
+        case .fromNotBeforeTo: .query(.invalidDate("--from must be before --to: --to is the first day left out."))
         case .blankWord: .query(.invalidArgument("--words needs at least one word"))
         case .hybridWithoutRankedText: .query(.invalidArgument("--hybrid needs search text and relevance order"))
         case .invalidRegion(let reason): .query(.invalidRegion(reason))
         case .invalidAreas(let reason): .query(.invalidAreas(reason))
+        @unknown default: .query(.invalidArgument(String(describing: error)))
         }
     }
 
@@ -187,6 +207,7 @@ public enum PoolError: Error, Sendable, Hashable {
         case .indexing(let progress): .indexing(progress)
         case .notFound(let id): .notFound([id])
         case .failed(let error): error
+        @unknown default: .io(String(describing: error))
         }
     }
 
@@ -196,6 +217,7 @@ public enum PoolError: Error, Sendable, Hashable {
         case .unverifiedArchive: .places(.downloadFailed("POOL_PLACES_URL is not a file, so set POOL_PLACES_SHA256 to the archive's SHA-256"))
         case .failed(let reason): .io(reason)
         case .cancelled: .cancelled
+        @unknown default: .io(String(describing: error))
         }
     }
 
@@ -210,6 +232,7 @@ public enum PoolError: Error, Sendable, Hashable {
         case .conversionFailed(let reason): .model(.conversionFailed(reason))
         case .invalidArgument(let reason): .query(.invalidArgument(reason))
         case .cancelled: .cancelled
+        @unknown default: .io(String(describing: error))
         }
     }
 
@@ -219,6 +242,7 @@ public enum PoolError: Error, Sendable, Hashable {
         case invalidDate(String)
         case invalidAreas(String)
         case limitOutOfRange(Int)
+        case offsetOutOfRange(Int)
         case invalidArgument(String)
         /// Arguments the parser refused, with what a mistyped command or option could have meant.
         case usage(String, suggestions: [String])
@@ -236,6 +260,7 @@ public enum PoolError: Error, Sendable, Hashable {
             case .album: .album
             case .event: .event
             case .source: .source
+            @unknown default: NameKind(rawValue: name.rawValue) ?? .source
             }
         }
 
@@ -291,6 +316,7 @@ public enum PoolError: Error, Sendable, Hashable {
         case .query(.invalidDate): "query.invalid_date"
         case .query(.invalidAreas): "query.invalid_areas"
         case .query(.limitOutOfRange): "query.limit_out_of_range"
+        case .query(.offsetOutOfRange): "query.offset_out_of_range"
         case .query(.invalidArgument), .query(.usage): "query.invalid_argument"
         case .query(.unknownName(let kind, _, _)): "query.unknown_\(kind.rawValue)"
         case .model(.notInstalled): "model.not_installed"
@@ -323,6 +349,10 @@ public enum PoolError: Error, Sendable, Hashable {
         case .people(.unknownFace): "people.unknown_face"
         case .people(.storeUnreadable): "people.store_unreadable"
         case .people(.noTerminal): "people.no_terminal"
+        case .people(.connectorMissing): "people.connector_missing"
+        case .people(.connectorFailed): "people.connector_failed"
+        case .people(.connectorTimedOut): "people.connector_timed_out"
+        case .people(.licenseNotAccepted): "people.license_not_accepted"
         case .places(.notInstalled): "places.not_installed"
         case .places(.downloadFailed): "places.download_failed"
         case .uninstallIncomplete: "uninstall.incomplete"
@@ -335,6 +365,7 @@ public enum PoolError: Error, Sendable, Hashable {
         case .change(.failed): "change.failed"
         case .notAnswering: "source.not_answering"
         case .cancelled: "cancelled"
+        @unknown default: "access.unavailable"
         }
     }
 
@@ -345,11 +376,12 @@ public enum PoolError: Error, Sendable, Hashable {
         case .access(.restricted): "Photos access is restricted on this Mac."
         case .access(.limited): "Photos access is limited to selected photos."
         case .indexing(let progress): "Indexed \(progress.embedded) of \(progress.total) photos."
-        case .query(.emptyQuery): "The query has no text, no image and no filters."
+        case .query(.emptyQuery): "The search has no text and no filters."
         case .query(.invalidRegion(let reason)): "Invalid region: \(reason)"
-        case .query(.invalidDate(let value)): "Invalid date: \(value)"
+        case .query(.invalidDate(let reason)): reason
         case .query(.invalidAreas(let reason)): "Invalid areas file: \(reason)"
-        case .query(.limitOutOfRange(let limit)): "Limit \(limit) is out of range."
+        case .query(.limitOutOfRange(let limit)): "--limit must be \(Paging.limits.lowerBound) to \(Paging.limits.upperBound); got \(limit)."
+        case .query(.offsetOutOfRange(let offset)): "--offset must be \(Paging.offsets.lowerBound) to \(Paging.offsets.upperBound); got \(offset)."
         case .query(.invalidArgument(let reason)), .query(.usage(let reason, _)): reason
         case .query(.unknownName(let kind, let value, let known)):
             "There is no \(kind.rawValue) called \(value) in the index." + (known.isEmpty ? "" : " Close: \(known.joined(separator: ", ")).")
@@ -384,10 +416,14 @@ public enum PoolError: Error, Sendable, Hashable {
         case .people(.unknownFace(let id)): "There is no face \(id) in the index."
         case .people(.storeUnreadable(let reason)): "The people file could not be read: \(reason)"
         case .people(.noTerminal): "`pool people review` draws on a terminal, and this is not one."
+        case .people(.connectorMissing(let id, let command)): "The face model \(id) runs \(command), which is not there or cannot run."
+        case .people(.connectorFailed(let id, let reason)): "The face model \(id) stopped: \(reason)"
+        case .people(.connectorTimedOut(let id, let request, let seconds)): "The face model \(id) gave no answer to \(request) within \(seconds) s; pool ended it."
+        case .people(.licenseNotAccepted(let id, let license, _)): "The face model \(id) comes under \(license), which only the person accepts."
         case .places(.notInstalled): "Place names and outlines are not installed, so places cannot be searched by name yet."
         case .places(.downloadFailed(let reason)): "The place data download failed: \(reason)"
         case .uninstallIncomplete(let left): "Some of pool could not be removed: \(left.joined(separator: "; "))."
-        case .change(.unsupported(let source, let kind)): "The source \(source) makes no change of the kind \(kind)."
+        case .change(.unsupported(let source, let kind)): "pool only reads \(source): changes such as \(kind) go to the Photos library alone."
         case .change(.refused(let reason)): reason
         case .change(.ambiguousAlbum(let title, let ids)): "\(ids.count) albums are called \(title)."
         case .change(.declined): "macOS asked whether pool may make this change, and the answer was no. Nothing was changed."
@@ -398,6 +434,7 @@ public enum PoolError: Error, Sendable, Hashable {
         case .notAnswering(let path):
             "The folder \(path) did not open within \(FolderSource.answerLimit.components.seconds) s: most likely macOS is asking at the Mac whether pool may read it, and nobody has answered."
         case .cancelled: "Cancelled."
+        @unknown default: "Photos access is not available."
         }
     }
 
@@ -432,19 +469,25 @@ public enum PoolError: Error, Sendable, Hashable {
         case .query(.unknownName(.group, _, _)): "`pool people groups` lists them; a group is g and its number, a person their name or id."
         case .query(.unknownName(let kind, _, _)): "`\(kind.listCommand)` lists the names the index knows; spelling counts, case does not."
         case .notFound: "Ids come from results: run a search and use a result's `id` unchanged."
-        case .query(.limitOutOfRange): "Use a limit between 1 and 10000."
+        case .query(.limitOutOfRange), .query(.offsetOutOfRange): Paging.hint
         case .verifier:
             "The default decider is Clef-flash through Ollama on this Mac: `brew install ollama`, `brew services start ollama`, `ollama pull \(Deciders.localClef)`. `pool deciders` lists the others; `--decider` or `pool config set verify.decider` picks one."
         case .places(.notInstalled):
             "Run `pool places install` first (about \(Places.megabytes) MB, once). Coordinates work without it: --near, --bbox and --areas."
         case .places(.downloadFailed): "Run `pool places install` again."
-        case .people(.noFaceModel), .people(.faceModelNotInstalled): "Run `pool people models install sface` (a download and a conversion on this Mac, a few minutes)."
+        case .people(.noFaceModel): "Run `pool people models install sface` (a download and a conversion on this Mac, a few minutes)."
+        case .people(.faceModelNotInstalled(let id)): "Run `pool people models install \(id)`, then run the command again."
         case .people(.notIndexed): "Run `pool index --people`; it reads every photo once, minutes for a large library, longer for photos stored only in iCloud."
         case .people(.nameTaken(let name)): "Add --merge to say these faces are \(name) too, or pick another name."
         case .people(.changed): "Run the command again."
         case .people(.unknownFace): "Face ids come from `pool people sheet`; a rebuilt index gives faces new ids."
         case .people(.storeUnreadable): "Names and merges live in people.json in pool's data folder. Move the broken file aside to start empty; nothing in the index is lost."
         case .people(.noTerminal): "An agent names people with the plain commands: list the groups, write a sheet, show it to the person, name by id."
+        case .people(.connectorMissing(let id, _)): "Install the program, or correct the command of the face model \(id) in pool's settings file (`pool config show` names it)."
+        case .people(.connectorFailed): "The program is the person's own, not pool's: its maker or its own log says why it stopped. Faces read before it stopped are kept."
+        case .people(.connectorTimedOut): "Run the command again; faces read before the stop are kept. When it keeps happening, the program is stuck: ask its maker."
+        case .people(.licenseNotAccepted(_, _, let url)):
+            "Read it at \(url ?? "its maker's page") and ask the person; only they add --accept-license. The program and the model are theirs, not pool's."
         case .newerIndex: "Update pool to the version that made the index, or a later one; this version leaves the index as it is."
         case .uninstallIncomplete: "Everything else is removed. Fix what each reason says (a folder's permissions, a file that is locked), then run the same command again: what is gone stays gone."
         case .notAnswering:
@@ -455,6 +498,15 @@ public enum PoolError: Error, Sendable, Hashable {
         case .change(.declined): "Run it again only once the person wants it."
         case .change(.pending): "Ask the person to answer the question on the Mac's screen, then run `pool index`: once the index shows that the earlier change went through, this command runs. If they said no, or no question is there, add --ask-again."
         case .change(.unanswered): "Do not run it again: that could ask a second time. Ask the person to look at the Mac's screen for a question from macOS. What happened shows once `pool index` has read the library again: `pool show` and `pool albums` read the index, which this command left as it was."
+        case .change(.refused): "Nothing was changed. Run `pool index` so the index matches the library, or name the album by its id from `pool albums`."
+        case .change(.failed): "Photos did not make the change; nothing else was changed. `pool changes` lists what pool changed before."
+        case .model(.remoteRejected): "The provider refused this one request, not the key; the rest of the run goes on without it."
+        case .model(.loadFailed): "`pool doctor` checks the model; `pool models install` fetches the built-in one again."
+        case .people(.nothingToUndo): "`pool people groups` lists the groups and who they are now."
+        case .storage: "`pool doctor` checks the index; run the command again, and when it keeps failing, report the message."
+        case .io: "The message names the file or folder: check that it exists and that this user may read and write it, then run the command again."
+        case .config: "`pool config show` lists every setting in effect and the file it comes from; the message says which key or value is wrong."
+        case .cancelled: "Run the command again to finish; what it saved before the stop is kept."
         default: nil
         }
     }
@@ -482,8 +534,10 @@ public enum PoolError: Error, Sendable, Hashable {
             [Next(kind.listCommand, why: "Lists every \(kind.rawValue) the index knows.")]
         case .model(.keyMissing(let provider)):
             [Next("pool keys set \(Argv.quoted(provider))", why: "Stores the key from stdin in pool's keys file; the person provides it.")]
-        case .people(.noFaceModel), .people(.faceModelNotInstalled):
+        case .people(.noFaceModel):
             [Next("pool people models install sface", why: "Converts the small open face model on this Mac; then run the command again.")]
+        case .people(.faceModelNotInstalled(let id)):
+            [Next("pool people models install \(Argv.quoted(id))", why: "Installs the face model the command asked for; then run the command again.")]
         case .people(.notIndexed):
             [PeopleDesk.findFaces]
         case .people(.nameTaken):
@@ -498,6 +552,12 @@ public enum PoolError: Error, Sendable, Hashable {
             ]
         case .people(.nothingToUndo), .people(.unknownFace):
             [Next("pool people groups", why: "Lists the groups of faces and who they are.")]
+        case .people(.connectorMissing):
+            [Next("pool config show", why: "Shows the settings file that names the program.")]
+        case .people(.connectorFailed), .people(.licenseNotAccepted):
+            [Next("pool people models", why: "Lists the face models, the programs of the settings file among them.")]
+        case .people(.connectorTimedOut):
+            [Next(Argv.rerun(), why: "The same command again.")]
         case .uninstallIncomplete:
             [Next("pool uninstall", why: "Lists what is left and changes nothing; removing it is the person's decision.")]
         case .change(.ambiguousAlbum):
@@ -527,25 +587,27 @@ public enum PoolError: Error, Sendable, Hashable {
         .access(.notDetermined), .access(.denied), .access(.restricted), .access(.limited),
         .indexing(IndexProgress(total: 0, embedded: 0, failed: 0, located: 0)),
         .query(.emptyQuery), .query(.invalidRegion("")), .query(.invalidDate("")), .query(.invalidAreas("")),
-        .query(.limitOutOfRange(0)), .query(.invalidArgument("")),
+        .query(.limitOutOfRange(0)), .query(.offsetOutOfRange(0)), .query(.invalidArgument("")),
         .query(.unknownName(.place, "<name>", known: [])), .query(.unknownName(.category, "<name>", known: [])),
         .query(.unknownName(.album, "<name>", known: [])), .query(.unknownName(.person, "<name>", known: [])),
         .query(.unknownName(.event, "<id>", known: [])), .query(.unknownName(.source, "<id>", known: [])),
         .query(.unknownName(.group, "<id>", known: [])),
         .people(.noFaceModel), .people(.faceModelNotInstalled("<id>")), .people(.notIndexed), .people(.nameTaken("<name>")), .people(.changed),
         .people(.nothingToUndo), .people(.unknownFace("<id>")), .people(.storeUnreadable("")), .people(.noTerminal),
+        .people(.connectorMissing("<id>", command: "<path>")), .people(.connectorFailed("<id>", reason: "")),
+        .people(.connectorTimedOut("<id>", request: "<request>", seconds: 0)), .people(.licenseNotAccepted("<id>", license: "", url: nil)),
         .model(.notInstalled("<id>")), .model(.notIndexed("<id>")), .model(.unknown("<id>")), .model(.licenseNotAccepted("<id>")), .model(.converterMissing),
         .model(.conversionFailed("")), .model(.keyMissing("<provider>")), .model(.keyRejected("")), .model(.uploadNotAccepted("", host: nil)), .model(.remoteFailed("")), .model(.remoteRejected("")),
         .model(.downloadFailed("")), .model(.checksumMismatch("")), .model(.loadFailed("")),
         .notFound([]), .indexerRunning(pid: 0), .storage(""), .newerIndex, .io(""), .verifier(""), .places(.notInstalled), .places(.downloadFailed("")), .config(""), .uninstallIncomplete([]), .cancelled,
-        .change(.unsupported(source: "<id>", kind: "<kind>")), .change(.refused("")), .change(.ambiguousAlbum("<title>", ids: [])),
+        .change(.unsupported(source: "<id>", kind: "<kind>")), .change(.refused("")), .change(.ambiguousAlbum("<title>", ids: ["<id>", "<id>"])),
         .change(.declined), .change(.unanswered(seconds: 0)), .change(.pending(kind: "<kind>", since: Date(timeIntervalSince1970: 0))), .change(.failed("")),
         .notAnswering("<path>"),
     ]
 
     public var isRetrySafe: Bool {
         switch self {
-        case .indexing, .model(.downloadFailed), .model(.conversionFailed), .model(.remoteFailed), .verifier, .places(.downloadFailed), .people(.changed), .uninstallIncomplete, .cancelled: true
+        case .indexing, .model(.downloadFailed), .model(.conversionFailed), .model(.remoteFailed), .verifier, .places(.downloadFailed), .people(.changed), .people(.connectorTimedOut), .uninstallIncomplete, .cancelled: true
         default: false
         }
     }
@@ -556,7 +618,7 @@ public enum PoolError: Error, Sendable, Hashable {
         case .access: 3
         case .indexing, .indexerRunning: 4
         case .query, .config, .model(.unknown), .model(.licenseNotAccepted), .model(.uploadNotAccepted): 64
-        case .people(.nameTaken), .people(.unknownFace), .people(.noTerminal): 64
+        case .people(.nameTaken), .people(.unknownFace), .people(.noTerminal), .people(.licenseNotAccepted): 64
         case .change(.unsupported), .change(.ambiguousAlbum): 64
         case .cancelled: 130
         default: 1
@@ -625,5 +687,17 @@ extension IndexSummary {
         guard !notAnswering.isEmpty else { return [] }
         return [Next(retry, why: "The same pass again, once the person has answered macOS's question at the Mac.")]
             + notAnswering.map { Next("pool sources remove \(Argv.quoted($0))", why: "Forgets the folder and its photos instead; the person's decision.") }
+    }
+}
+
+/// The bounds of every `--limit` and `--offset`, a search's (`PhotoQuery.validated`) and a listing's alike.
+public enum Paging: Sendable {
+    public static let limits = PhotoQuery.limits
+    public static let offsets = PhotoQuery.offsets
+    public static let hint = "--limit takes \(limits.lowerBound) to \(limits.upperBound) and --offset \(offsets.lowerBound) to \(offsets.upperBound); the `--offset` in `next` is the next page."
+
+    public static func check(limit: Int, offset: Int) throws(PoolError) {
+        guard limits.contains(limit) else { throw .query(.limitOutOfRange(limit)) }
+        guard offsets.contains(offset) else { throw .query(.offsetOutOfRange(offset)) }
     }
 }

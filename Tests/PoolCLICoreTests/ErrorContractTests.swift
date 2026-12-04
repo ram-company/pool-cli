@@ -1,5 +1,5 @@
 import Foundation
-@testable import PoolCLICore
+@_spi(PoolCLI) @testable import PoolCLICore
 import PoolDownloadsTesting
 import Testing
 
@@ -10,13 +10,15 @@ import Testing
             "access.not_determined": (3, false), "access.denied": (3, false), "access.restricted": (3, false), "access.limited": (3, false),
             "indexing": (4, true),
             "query.empty": (64, false), "query.invalid_region": (64, false), "query.invalid_date": (64, false),
-            "query.invalid_areas": (64, false), "query.limit_out_of_range": (64, false), "query.invalid_argument": (64, false),
+            "query.invalid_areas": (64, false), "query.limit_out_of_range": (64, false), "query.offset_out_of_range": (64, false), "query.invalid_argument": (64, false),
             "query.unknown_place": (64, false), "query.unknown_category": (64, false), "query.unknown_album": (64, false),
             "query.unknown_person": (64, false), "query.unknown_event": (64, false), "query.unknown_source": (64, false),
             "query.unknown_group": (64, false),
             "people.no_face_model": (1, false), "people.face_model_not_installed": (1, false), "people.not_indexed": (1, false),
             "people.name_taken": (64, false), "people.changed": (1, true), "people.nothing_to_undo": (1, false),
             "people.unknown_face": (64, false), "people.store_unreadable": (1, false), "people.no_terminal": (64, false),
+            "people.connector_missing": (1, false), "people.connector_failed": (1, false), "people.connector_timed_out": (1, true),
+            "people.license_not_accepted": (64, false),
             "model.not_installed": (1, false), "model.not_indexed": (1, false), "model.unknown": (64, false),
             "model.license_not_accepted": (64, false), "model.converter_missing": (1, false), "model.conversion_failed": (1, true),
             "model.key_missing": (1, false), "model.key_rejected": (1, false), "model.upload_not_accepted": (64, false),
@@ -37,13 +39,21 @@ import Testing
         }
     }
 
+    /// `pool commands` and the docs' error page print each catalog entry's hint, so a sample that carries
+    /// nothing where the hint lists something would print a list with nothing in it.
+    @Test func noCatalogHintListsNothing() {
+        for error in PoolError.catalog {
+            #expect(error.hint?.contains(": .") != true, "\(error.code)")
+        }
+    }
+
     /// The sources, the people record, face models, queries, place files and search models throw errors
     /// of their own; each reaches scripts and agents as the `PoolError` the same failure was before they had them.
     @Test func everyCoreErrorReportsWhatItDidBefore() {
         struct Row {
             let label: String, mapped: PoolError, was: PoolError, code: String, exit: Int32, hint: String?
         }
-        // A case a switch leaves out does not compile; a label missing from its list or from the rows fails.
+        // A case a switch leaves out is labelled "unknown", which is in no list; a label missing from its list or from the rows fails.
         let sourceLabels = [
             "source.access.notDetermined", "source.access.denied", "source.access.restricted", "source.access.limited",
             "source.unreadable", "source.notAnswering", "source.unknownSource",
@@ -54,11 +64,12 @@ import Testing
             case .unreadable: "source.unreadable"
             case .notAnswering: "source.notAnswering"
             case .unknownSource: "source.unknownSource"
+            @unknown default: "unknown"
             }
         }
         let peopleLabels = [
             "people.nameTaken", "people.nameInUse", "people.changed", "people.nothingToUndo", "people.unknownPerson",
-            "people.invalid", "people.storeUnreadable", "people.unwritable",
+            "people.invalid", "people.storeUnreadable", "people.unwritable", "people.locked",
         ]
         func label(_ error: PeopleError) -> String {
             switch error {
@@ -70,12 +81,16 @@ import Testing
             case .invalid: "people.invalid"
             case .storeUnreadable: "people.storeUnreadable"
             case .unwritable: "people.unwritable"
+            case .locked: "people.locked"
+            @unknown default: "unknown"
             }
         }
-        let faceModelLabels = ["faceModel.unreadable"]
+        let faceModelLabels = ["faceModel.unreadable", "faceModel.readFailed"]
         func label(_ error: FaceModelError) -> String {
             switch error {
             case .unreadable: "faceModel.unreadable"
+            case .readFailed: "faceModel.readFailed"
+            @unknown default: "unknown"
             }
         }
         let queryLabels = [
@@ -94,6 +109,7 @@ import Testing
             case .hybridWithoutRankedText: "query.hybridWithoutRankedText"
             case .invalidRegion: "query.invalidRegion"
             case .invalidAreas: "query.invalidAreas"
+            @unknown default: "unknown"
             }
         }
         let placesLabels = ["places.downloadFailed", "places.unverifiedArchive", "places.failed", "places.cancelled"]
@@ -103,6 +119,7 @@ import Testing
             case .unverifiedArchive: "places.unverifiedArchive"
             case .failed: "places.failed"
             case .cancelled: "places.cancelled"
+            @unknown default: "unknown"
             }
         }
         let modelLabels = ["model.unknown", "model.notInstalled", "model.downloadFailed", "model.checksumMismatch", "model.unwritable", "model.loadFailed", "model.conversionFailed", "model.invalidArgument", "model.cancelled"]
@@ -117,6 +134,7 @@ import Testing
             case .conversionFailed: "model.conversionFailed"
             case .invalidArgument: "model.invalidArgument"
             case .cancelled: "model.cancelled"
+            @unknown default: "unknown"
             }
         }
         func row(_ error: QueryError, was: PoolError, _ code: String, _ exit: Int32, hint: String? = nil) -> Row {
@@ -151,6 +169,7 @@ import Testing
         }
         let allow = "In System Settings > Privacy & Security > Photos, turn on full access for Pool CLI; the person at the Mac must do it."
         let usage = "`pool <command> --help` lists a command's options; `pool commands --summary` lists every command."
+        let paging = "--limit takes 1 to 10000 and --offset 0 to 100000; the `--offset` in `next` is the next page."
         let coreRows: [Row] = [
             row(.access(.notDetermined), was: .access(.notDetermined), "access.not_determined", 3, hint: "Run `pool permissions request` in Terminal."),
             row(.access(.denied), was: .access(.denied), "access.denied", 3, hint: allow),
@@ -176,7 +195,9 @@ import Testing
                 .storeUnreadable("people.json: bad"), was: .people(.storeUnreadable("people.json: bad")), "people.store_unreadable", 1,
                 hint: "Names and merges live in people.json in pool's data folder. Move the broken file aside to start empty; nothing in the index is lost."),
             row(PeopleError.unwritable("Could not lock people.json"), was: .io("Could not lock people.json"), "io", 1),
+            row(PeopleError.locked("people.json is locked by another pool that is not finishing; try again"), was: .io("people.json is locked by another pool that is not finishing; try again"), "io", 1),
             row(FaceModelError.unreadable("pool-face-model.json has no sizes"), was: .model(.loadFailed("pool-face-model.json has no sizes")), "model.load_failed", 1),
+            row(FaceModelError.readFailed("Vision could not run"), was: .io("Vision could not run"), "io", 1),
         ]
         let queryRows: [Row] = [
             row(QueryError.empty, was: .query(.emptyQuery), "query.empty", 64, hint: "Pass search text or at least one filter; `pool similar <id>` finds photos like one."),
@@ -187,10 +208,10 @@ import Testing
             row(
                 QueryError.conflict(.aloneWithoutPeople),
                 was: .query(.invalidArgument("--alone needs --person: it leaves out photos that show anyone but the people named")), "query.invalid_argument", 64, hint: usage),
-            row(QueryError.limitOutOfRange(0), was: .query(.limitOutOfRange(0)), "query.limit_out_of_range", 64, hint: "Use a limit between 1 and 10000."),
-            row(QueryError.offsetOutOfRange(-1), was: .query(.invalidArgument("--offset must be between 0 and 100000")), "query.invalid_argument", 64, hint: usage),
+            row(QueryError.limitOutOfRange(0), was: .query(.limitOutOfRange(0)), "query.limit_out_of_range", 64, hint: paging),
+            row(QueryError.offsetOutOfRange(-1), was: .query(.offsetOutOfRange(-1)), "query.offset_out_of_range", 64, hint: paging),
             row(
-                QueryError.fromNotBeforeTo, was: .query(.invalidDate("--from is not before --to (--to is exclusive)")), "query.invalid_date", 64,
+                QueryError.fromNotBeforeTo, was: .query(.invalidDate("--from must be before --to: --to is the first day left out.")), "query.invalid_date", 64,
                 hint: "Dates are YYYY-MM-DD, in this Mac's time zone; --from is included, --to is not, so --from must be before --to."),
             row(QueryError.blankWord, was: .query(.invalidArgument("--words needs at least one word")), "query.invalid_argument", 64, hint: usage),
             row(QueryError.hybridWithoutRankedText, was: .query(.invalidArgument("--hybrid needs search text and relevance order")), "query.invalid_argument", 64, hint: usage),
@@ -231,18 +252,18 @@ import Testing
         #expect(PoolError.access(.denied).next.map(\.command) == [#"open "x-apple.systempreferences:com.apple.preference.security?Privacy_Photos""#])
         #expect(PoolError.access(.limited).next == PoolError.access(.denied).next)
         for row in rows {
-            // Equal values also give equal message, next and retry safety; code, exit code and hint are spelled out.
+            // Equal values also give equal message, next and retry safety; code and exit code are spelled out, and a hint where a row names one.
             #expect(row.mapped == row.was, "\(row.label)")
             #expect(row.mapped.code == row.code, "\(row.label)")
             #expect(row.mapped.exitCode == row.exit, "\(row.label)")
-            #expect(row.mapped.hint == row.hint, "\(row.label)")
+            if let hint = row.hint { #expect(row.mapped.hint == hint, "\(row.label)") }
         }
     }
 
     /// The index, its lock and a pass throw errors of their own; each reaches scripts and agents as the
     /// `PoolError` the same failure was before they had them.
     @Test func everyIndexErrorReportsWhatItDidBefore() {
-        // A case a switch leaves out does not compile; a label missing from the rows fails.
+        // A case a switch leaves out is labelled "unknown", which is in no row; a label missing from the rows fails.
         func label(_ error: IndexError) -> String {
             switch error {
             case .storage: "storage"
@@ -252,6 +273,7 @@ import Testing
             case .cancelled: "cancelled"
             case .unknownName(let name, _, _): "unknownName.\(name)"
             case .ambiguousAlbum: "ambiguousAlbum"
+            @unknown default: "unknown"
             }
         }
         let rows: [(error: IndexError, was: PoolError, code: String, exit: Int32)] = [
@@ -302,14 +324,14 @@ import Testing
         }
         #expect(reported { try query { $0.kinds = [.screenshot]; $0.excludeScreenshots = true }.requireNoConflicts() }
             == .query(.invalidArgument("--screenshot and --no-screenshots exclude each other")))
-        #expect(reported { try query { $0.minimumDuration = 10; $0.maximumDuration = 5 }.requireNoConflicts() }
+        #expect(reported { try query { $0.minimumDuration = .seconds(10); $0.maximumDuration = .seconds(5) }.requireNoConflicts() }
             == .query(.invalidArgument("--min-duration is above --max-duration, so no video can match")))
         #expect(reported { try query { $0.alone = true }.requireNoConflicts() }
             == .query(.invalidArgument("--alone needs --person: it leaves out photos that show anyone but the people named")))
         #expect(reported { _ = try query { $0.limit = 0 }.validated() } == .query(.limitOutOfRange(0)))
-        #expect(reported { _ = try query { $0.offset = 100_001 }.validated() } == .query(.invalidArgument("--offset must be between 0 and 100000")))
+        #expect(reported { _ = try query { $0.offset = 100_001 }.validated() } == .query(.offsetOutOfRange(100_001)))
         #expect(reported { _ = try query { $0.from = .distantPast; $0.to = .distantPast }.validated() }
-            == .query(.invalidDate("--from is not before --to (--to is exclusive)")))
+            == .query(.invalidDate("--from must be before --to: --to is the first day left out.")))
         #expect(reported { _ = try query { $0.words = [" "] }.validated() } == .query(.invalidArgument("--words needs at least one word")))
         #expect(reported { _ = try query { $0.texts = []; $0.hybrid = true }.validated() }
             == .query(.invalidArgument("--hybrid needs search text and relevance order")))
@@ -360,6 +382,20 @@ import Testing
         #expect(!Places.isInstalled(in: places) && downloader.requests.isEmpty)
     }
 
+    /// The guide promises `{code, message, hint, retrySafe}`: an agent reads the hint for the fix.
+    @Test func everyCodeCarriesAHint() {
+        for error in PoolError.catalog {
+            #expect(error.hint?.isEmpty == false, "\(error.code) has no hint")
+        }
+    }
+
+    @Test func aLimitAndAnOffsetOutOfRangeSayTheirBoundsAndTheNumberGiven() {
+        #expect(PoolError.query(.limitOutOfRange(-5)).message == "--limit must be 1 to 10000; got -5.")
+        #expect(PoolError.query(.offsetOutOfRange(999_999)).message == "--offset must be 0 to 100000; got 999999.")
+        #expect(throws: PoolError.query(.offsetOutOfRange(-1))) { try Paging.check(limit: 50, offset: -1) }
+        #expect(throws: PoolError.query(.limitOutOfRange(10_001))) { try Paging.check(limit: 10_001, offset: 0) }
+    }
+
     @Test func anIndexingErrorCarriesItsProgressAndNextCommand() throws {
         let envelope = try decode(Output.envelope(.indexing(IndexProgress(total: 10, embedded: 4, failed: 1, located: 2))))
         #expect(envelope["schema"] as? String == "pool.error/1")
@@ -404,7 +440,7 @@ import Testing
 
     @Test func aPassSaysWhichFolderItLeftAsItWasAndWhatThePersonCanDo() throws {
         var summary = IndexSummary(
-            sync: [:], embedded: 0, failed: 0, unavailable: 0, fromLocal: 0, fromRemote: 0, encoders: 0, seconds: 0, embeddingSeconds: 0,
+            sync: [:], embedded: 0, failed: 0, unavailable: 0, fromLocal: 0, fromRemote: 0, encoders: 0, duration: .zero, embeddingDuration: .zero,
             progress: IndexProgress(total: 0, embedded: 0, failed: 0, located: 0),
         )
         #expect(summary.problems.isEmpty && summary.problemNext(retry: "pool index").isEmpty)

@@ -1,7 +1,9 @@
 import Foundation
-@testable import PoolCLICore
+@_spi(PoolCLI) @testable import PoolCLICore
 import SearchEngineKit
 import Testing
+@_spi(PoolCLI) import PoolCategoriesHead
+@_spi(PoolCLI) import PoolCategories
 
 /// A head file over one dimension with these labels, for tests that need a real head without its weights.
 func photoHeadFile(labels: [String]) throws -> Data {

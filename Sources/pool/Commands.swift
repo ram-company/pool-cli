@@ -2,7 +2,9 @@ import ArgumentParser
 import AsyncAlgorithms
 import Darwin
 import Foundation
-import PoolCLICore
+@_spi(PoolCLI) import PoolCLICore
+@_spi(PoolCLI) import PoolIndexSQLite
+@_spi(PoolCLI) import PoolSearch
 
 struct SearchCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
@@ -10,9 +12,11 @@ struct SearchCommand: AsyncParsableCommand {
         abstract: "Find photos by what they show, filtered by date, place and kind.",
         discussion: """
             Give several short wordings of one thing in one search, `pool search "a dog in snow" "a puppy in the snow"`: their \
-            average finds more than one long wording. Each match carries what the index holds to check it (category, traits, \
-            keywords, whether text was read, and the text that matched with --words or --hybrid), and the document says what \
-            each --place, --person, --album and --category name was taken for in `resolvedFilters`.
+            average finds more than one long wording. Once `pool index --read-text` has read text in any photo, a search with \
+            text ranks by those words and the image together; --no-hybrid ranks by the image alone. Each match carries what the \
+            index holds to check it (category, traits, keywords, whether text was read, and the text that matched with --words \
+            or when words ranked), and the document says what each --place, --person, --album and --category name was taken for \
+            in `resolvedFilters`.
             """,
     )
 
@@ -20,20 +24,67 @@ struct SearchCommand: AsyncParsableCommand {
     var texts: [String] = []
 
     @OptionGroup var filters: FilterOptions
+
+    @Flag(help: ArgumentHelp(
+        "Read dates, places and media kinds out of the one search text and say what was read, with the options that say the same. The search itself stays as typed; English first.",
+        discussion: "Only English dates, places the index has photos of and media kinds come back certain; people, text in the photo, exclusions, favourites, styles, sort, auto albums and anything in German or Russian are suggestions. A flag you give wins over what was read."))
+    var understand = false
+
+    @Flag(help: "With --understand: search with the certain readings applied, as their options, instead of the text as typed.")
+    var applyUnderstood = false
+
     @OptionGroup var model: ModelOption
     @OptionGroup var output: OutputOptions
 
     func run() async throws {
         let format = output.resolved
-        try await runCommand(format: format) { [texts, filters, model] () throws(PoolError) in
-            var query = PhotoQuery()
-            query.texts = texts.compactMap { $0.trimmingCharacters(in: .whitespaces).nilIfEmpty }
-            try filters.apply(to: &query)
+        try await runCommand(format: format) { [self] () throws(PoolError) in
+            let query = try query()
+            guard understand || !applyUnderstood else { throw .query(.invalidArgument("--apply-understood applies what --understand reads; add --understand.")) }
             let (store, embedding) = try makeStore(model: model.model)
             let search = Search(store: store, embedding: embedding)
-            let results = try await search.results(for: query)
-            printMatches(results, rows: try search.rows(for: results, query: query), offset: query.offset, format: format)
+            guard understand else {
+                let query = try ranked(query, by: search)
+                let results = try await search.results(for: query)
+                return printMatches(results, rows: try search.rows(for: results, query: query), offset: query.offset, format: format)
+            }
+            let text = try Understanding.text(of: texts)
+            let understanding = try Understanding(text, store: store, people: try People.current(store: store), literal: query, context: .current())
+            let flags = understanding.applicable.flatMap { understanding.flags(for: $0) ?? [] }
+            let applied = Understanding.command(typed: Argv.typed, text: text, adding: flags, searching: understanding.searchedText)
+            let typed = Understanding.command(typed: Argv.typed, text: text, adding: [], searching: text)
+            var effective = query
+            var next = [Next]()
+            if applyUnderstood {
+                // The search runs the command `next` prints, parsed as typed, so a later page replays it exactly.
+                let parsed: SearchCommand
+                do { parsed = try Self.parse(Array(applied.dropFirst())) } catch {
+                    throw .query(.invalidArgument("What was understood does not read back as options: \(applied.map(Argv.quoted).joined(separator: " "))."))
+                }
+                effective = try parsed.query()
+                if !flags.isEmpty { next.append(Next((["pool"] + typed).map(Argv.quoted).joined(separator: " "), why: "Search the words as typed, with nothing read out of them.")) }
+            } else if !flags.isEmpty {
+                next.append(Next((["pool"] + applied).map(Argv.quoted).joined(separator: " "), why: "Search with what was understood applied: \(flags.joined(separator: " "))."))
+            }
+            effective = try ranked(effective, by: search)
+            let results = try await search.results(for: effective)
+            printMatches(
+                results, rows: try search.rows(for: results, query: effective), offset: effective.offset, format: format,
+                understood: understanding.document(applied: applyUnderstood), arguments: applyUnderstood ? applied : nil, more: next)
         }
+    }
+
+    /// The query the command's text and options make, with nothing read out of the text.
+    func query() throws(PoolError) -> PhotoQuery {
+        var query = PhotoQuery()
+        query.texts = texts.compactMap { $0.trimmingCharacters(in: .whitespaces).nilIfEmpty }
+        try filters.apply(to: &query)
+        return query
+    }
+
+    /// Without --hybrid or --no-hybrid, a text search ranks by words too once the index holds read text.
+    func ranked(_ query: PhotoQuery, by search: Search) throws(PoolError) -> PhotoQuery {
+        filters.ranking.hybrid == nil ? try search.rankedByWordsWhenRead(query) : query
     }
 }
 
@@ -68,7 +119,7 @@ struct SimilarCommand: AsyncParsableCommand {
 struct ShowCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(commandName: "show", abstract: "Print what the index knows about photos.")
 
-    @Argument(help: "Photo ids.")
+    @Argument(help: ArgumentHelp("Photo ids, or `-` to read them from stdin, one a line.", valueName: "ids"))
     var ids: [String]
 
     @OptionGroup var output: OutputOptions
@@ -76,10 +127,11 @@ struct ShowCommand: AsyncParsableCommand {
     func run() async throws {
         let format = output.resolved
         try await runCommand(format: format) { [ids] () throws(PoolError) in
+            let ids = try Argv.photoIDs(ids)
             let (store, _) = try makeStore()
             let records = try fromIndex { () throws(IndexError) in try store.records(ids: ids) }
-            let missing = Set(ids).subtracting(records.map(\.id))
-            guard missing.isEmpty else { throw .notFound(missing.sorted()) }
+            let missing = try Self.missing(ids, found: records.map(\.id))
+            if !missing.isEmpty { printError("note: \(missing.count) of \(Set(ids).count) ids are not in the index: \(Output.terminalSafe(missing.joined(separator: ", ")))\n") }
             guard format == .json else {
                 let results = SearchResults(
                     matches: records.map { Match(photo: $0, score: nil, area: nil) },
@@ -88,8 +140,19 @@ struct ShowCommand: AsyncParsableCommand {
                 return printMatches(results, format: format)
             }
             let membership = try store.membership(ids: ids)
-            print(Output.list("pool.show/1", records.map { Details(record: $0, membership: membership[$0.id] ?? .init()) }))
+            struct Missing: Encodable { let missing: [String]? }
+            print(Output.list(
+                "pool.show/1", records.map { Details(record: $0, membership: membership[$0.id] ?? .init()) },
+                extra: Missing(missing: missing.isEmpty ? nil : missing)))
         }
+    }
+
+    /// The ids the index does not hold; `not_found` only when it holds none of them, so one photo gone
+    /// since the search costs only that photo.
+    static func missing(_ ids: [String], found: [String]) throws(PoolError) -> [String] {
+        let missing = Set(ids).subtracting(found).sorted()
+        guard missing.count < Set(ids).count else { throw .notFound(missing) }
+        return missing
     }
 
     /// A result row plus everything else the index holds about the photo.
@@ -131,7 +194,7 @@ struct SheetCommand: AsyncParsableCommand {
         abstract: "Render up to 48 photos into one labelled contact sheet.",
     )
 
-    @Argument(help: "Photo ids, in the order to label them.")
+    @Argument(help: ArgumentHelp("Photo ids, in the order to label them, or `-` to read them from stdin, one a line.", valueName: "ids"))
     var ids: [String]
 
     @Option(help: ArgumentHelp("Where to write the JPEG.", valueName: "file.jpg"))
@@ -145,6 +208,7 @@ struct SheetCommand: AsyncParsableCommand {
     func run() async throws {
         let format = output.resolved
         try await runCommand(format: format) { [ids, out, cell] () throws(PoolError) in
+            let ids = try Argv.photoIDs(ids)
             let (store, _) = try makeStore()
             let url = URL(filePath: (out as NSString).expandingTildeInPath)
             try await Images.contactSheet(ids: ids, store: store, to: url, cell: cell)
@@ -161,7 +225,7 @@ struct ExportCommand: AsyncParsableCommand {
         discussion: "Each file is named for its own photo, and `data.files` lists them in the order of the ids. A photo that cannot be loaded does not stop the rest: it is listed with the reason, in `data.failed` or on stderr. With --no-icloud a photo only in iCloud is listed there as `image.not_on_this_mac` instead of downloaded. An id the index does not hold is refused before anything is written.",
     )
 
-    @Argument(help: "Photo ids.")
+    @Argument(help: ArgumentHelp("Photo ids, or `-` to read them from stdin, one a line.", valueName: "ids"))
     var ids: [String]
 
     @Option(help: ArgumentHelp("Directory to write into.", valueName: "dir"))
@@ -182,6 +246,7 @@ struct ExportCommand: AsyncParsableCommand {
     func run() async throws {
         let format = output.resolved
         try await runCommand(format: format) { [ids, out, to, size, noICloud] () throws(PoolError) in
+            let ids = try Argv.photoIDs(ids)
             guard let folder = out ?? to else { throw .query(.invalidArgument("Say where to write the copies: --out <dir>.")) }
             let (store, _) = try makeStore()
             let directory = URL(filePath: (folder as NSString).expandingTildeInPath)
@@ -305,7 +370,7 @@ struct AreasCommand: AsyncParsableCommand {
             default:
                 for result in results where result.count > 0 {
                     let scores = result.matches.map { hit in
-                        (hit.score.map { String(format: "%.2f", $0) } ?? hit.kind) + (hit.moment.map { "@\(Int($0))s" } ?? "")
+                        (hit.score.map { String(format: "%.2f", $0) } ?? hit.kind) + (hit.moment.map { "@\(Int($0.seconds))s" } ?? "")
                     }.joined(separator: " ")
                     let folded = result.folded > 0 ? ", \(result.folded) folded" : ""
                     print("#\(result.feature) \(Output.terminalSafe(result.name ?? ""))  \(result.count) inside\(folded)  \(scores)")
@@ -327,7 +392,7 @@ struct AreasCommand: AsyncParsableCommand {
         } catch {
             throw .io(error.localizedDescription)
         }
-        var ids = [String](), labels = [String](), moments = [String: Double](), page = 0
+        var ids = [String](), labels = [String](), moments = [String: Duration](), page = 0
         func flush() async throws(PoolError) {
             guard !ids.isEmpty else { return }
             page += 1
@@ -553,13 +618,31 @@ struct BenchCommand: AsyncParsableCommand {
     @Option(help: "With --faces: a converted open face model's folder to include, timed on every compute unit. Repeatable.")
     var faceModelFolder: [String] = []
 
+    @Option(help: "Measure background wakes instead: budgets in seconds, comma-separated, 0 for a pass that runs to the end, e.g. 1,2,4,8,0. Indexes --count generated photos into a temp folder with an iPhone's settings.")
+    var background: String?
+
     @OptionGroup var model: ModelOption
 
     @OptionGroup var output: OutputOptions
 
     func run() async throws {
         let format = output.resolved
-        try await runCommand(format: format) { [count, lanes, videos, icloud, faces, faceModelFolder, model] () throws(PoolError) in
+        try await runCommand(format: format) { [count, lanes, videos, icloud, faces, faceModelFolder, background, model] () throws(PoolError) in
+            if let background {
+                let budgets = try background.split(separator: ",").map { entry throws(PoolError) -> Double in
+                    guard let seconds = Double(entry), seconds.isFinite, (0...3600).contains(seconds) else {
+                        throw .query(.invalidArgument("--background takes seconds from 0 to 3600, comma-separated; got `\(entry)`."))
+                    }
+                    return seconds
+                }
+                guard (1...100_000).contains(count) else { throw .query(.invalidArgument("--count takes 1 to 100000 photos with --background; got \(count).")) }
+                let report = try await Benchmark.background(
+                    photos: count, budgets: budgets, models: PoolData.directory,
+                    scratch: FileManager.default.temporaryDirectory.appending(path: "pool-bench-background")) { Progress.line($0) }
+                Progress.finish()
+                print(Output.envelope("pool.bench.background/1", report))
+                return
+            }
             if let faces {
                 let report = try await Benchmark.faces(
                     photos: URL(filePath: (faces as NSString).expandingTildeInPath),
@@ -801,7 +884,7 @@ struct SourcesCommand: AsyncParsableCommand {
         static let configuration = CommandConfiguration(
             abstract: "Add a folder of images and videos as a source; the next `pool index` reads it.",
             discussion: """
-                The Photos library is a source from the first `pool index` on. `pool index --folder <dir>` adds a folder and indexes in one go. \
+                `pool index` adds the Photos library as a source only when the index has no source yet: once a folder is added first, the index reads that folder alone. `pool index --folder <dir>` adds a folder and indexes in one go. \
                 A folder in Documents, Desktop or Downloads may bring up macOS's question whether pool may read it: a folder that does not \
                 open within \(FolderSource.answerLimit.components.seconds) s is refused with source.not_answering and not added.
                 """,

@@ -1,6 +1,7 @@
 import Foundation
-@testable import PoolCLICore
+@_spi(PoolCLI) @testable import PoolCLICore
 import Testing
+@_spi(PoolCLI) import PoolFaces
 
 @Suite(.hermetic) struct FaceTests {
     @Test func scoresCountPairsAndFacesAgainstKnownPeople() {

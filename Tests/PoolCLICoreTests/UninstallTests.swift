@@ -1,9 +1,10 @@
 import Foundation
-@testable import PoolCLICore
-import PoolPeopleTesting
+@_spi(PoolCLI) @testable import PoolCLICore
+@_spi(PoolCLI) import PoolPeopleTesting
 import SQLite3
 import Synchronization
 import Testing
+@_spi(PoolCLI) import PoolCategoriesHead
 
 @Suite(.hermetic) struct UninstallTests {
     /// Everything pool keeps, laid out under one temp folder; nothing points at this Mac's own places.

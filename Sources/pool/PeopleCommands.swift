@@ -1,6 +1,7 @@
 import ArgumentParser
 import Foundation
-import PoolCLICore
+@_spi(PoolCLI) import PoolCLICore
+@_spi(PoolCLI) import PoolFaces
 
 struct PeopleCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
@@ -53,27 +54,21 @@ struct PeopleCommand: AsyncParsableCommand {
 
         @Flag(help: "Only groups without a name that are not ignored.") var unnamed = false
         @Option(help: ArgumentHelp("Only groups with at least this many faces. 1 by default, so a listing leaves no group out; `pool people review` starts at 5, the groups worth a person's time.", valueName: "n")) var minFaces = 1
-        @Option(help: ArgumentHelp("How many to return.", valueName: "n")) var limit = 50
-        @Option(help: ArgumentHelp("Skip this many.", valueName: "n")) var offset = 0
+        @OptionGroup var paging: PageOptions
         @OptionGroup var output: OutputOptions
 
         func run() async throws {
             let format = output.resolved
-            try await runCommand(format: format) { [unnamed, minFaces, limit, offset] () throws(PoolError) in
-                guard (1...10_000).contains(limit) else { throw .query(.limitOutOfRange(limit)) }
-                guard offset >= 0 else { throw .query(.invalidArgument("--offset cannot be negative.")) }
+            try await runCommand(format: format) { [unnamed, minFaces, paging] () throws(PoolError) in
+                try Paging.check(limit: paging.limit, offset: paging.offset)
                 let (all, everyGroup) = try desk().groupListing(unnamed: unnamed, minimumFaces: minFaces)
-                let page = Array(all.dropFirst(offset).prefix(limit))
+                let (page, more) = try paging.page(of: all, "groups")
                 // A read only: naming needs the person's answer, so it is told in words, never offered as a command to run.
-                var next = [Next]()
-                if let first = page.first(where: { $0.person == nil && !$0.ignored }) {
-                    next.append(Next("pool people sheet \(first.id) --out \(Next.sheetFile("pool-faces.jpg"))", why: "Its best faces in one picture: show it to the person and ask who it is. Naming it then is `pool people name \(first.id) \"<name>\"`."))
-                }
-                if offset + page.count < all.count {
-                    next.append(Next(Argv.rerun(setting: "--offset", to: "\(offset + page.count)"), why: "The next page of \(all.count) groups."))
-                }
+                let next = page.first(where: { $0.person == nil && !$0.ignored }).map { first in
+                    [Next("pool people sheet \(first.id) --out \(Next.sheetFile("pool-faces.jpg"))", why: "Its best faces in one picture: show it to the person and ask who it is. Naming it then is `pool people name \(first.id) \"<name>\"`.")]
+                } ?? []
                 struct Whole: Encodable { let allGroups: Int }
-                printList("pool.people.groups/1", page, totalCount: all.count, extra: Whole(allGroups: everyGroup), next: next, format: format, id: \.id) {
+                printList("pool.people.groups/1", page, totalCount: all.count, extra: Whole(allGroups: everyGroup), next: next, more: more, format: format, id: \.id) {
                     for group in page {
                         let who = group.person.map { Output.terminalSafe($0) + (group.suggested ? " (from Photos)" : "") }
                             ?? group.looksLike.map { "looks like \(Output.terminalSafe($0.name)) (\(String(format: "%.2f", $0.similarity)))" }
@@ -293,8 +288,23 @@ struct PeopleCommand: AsyncParsableCommand {
                         id: FaceEmbedders.apple, name: "macOS face vector", summary: "What macOS makes for its own Photos app; nothing to install. The default where this macOS has it.",
                         license: "part of macOS", installed: macInternals.faces.appleIsAvailable)]
                     all += FaceModel.catalog.map { Row(id: $0.id, name: $0.name, summary: $0.summary, license: $0.license, installed: $0.isInstalled) }
+                    // A program the settings name answers for itself; one that cannot says why in its row.
+                    var connectors = [(id: String, installed: Bool)]()
+                    for connector in try macInternals.faceConnectors() {
+                        if Task.isCancelled { throw PoolError.cancelled }
+                        defer { connectors.append((connector.id, all.last?.installed ?? false)) }
+                        do throws(PoolError) {
+                            let session = try connector.start()
+                            defer { session.close() }
+                            let hello = session.hello
+                            all.append(Row(id: connector.id, name: Output.terminalSafe(hello.name), summary: Output.terminalSafe(hello.summary ?? ""), license: Output.terminalSafe(hello.license), installed: hello.installed))
+                        } catch {
+                            if error == .cancelled { throw error }
+                            all.append(Row(id: connector.id, name: connector.command.path, summary: "Could not ask it: \(error.message)", license: "", installed: false))
+                        }
+                    }
                     let (rows, more) = try page.page(of: all, "face models")
-                    let next = [Next("pool index --people", why: "Reads faces with the best model that is installed.")]
+                    let next = macInternals.readFacesNext(openModelInstalled: FaceModel.catalog.contains(where: \.isInstalled), connectors: connectors)
                     printList("pool.people.models/1", rows, totalCount: all.count, next: next, more: more, format: format, id: \.id) {
                         for row in rows {
                             print("\(row.id.padding(toLength: 10, withPad: " ", startingAt: 0))\((row.installed ? "installed" : "not installed").padding(toLength: 15, withPad: " ", startingAt: 0))\(row.name)\n    \(row.summary)")
@@ -305,15 +315,31 @@ struct PeopleCommand: AsyncParsableCommand {
         }
 
         struct Install: AsyncParsableCommand, Writes {
-            static let configuration = CommandConfiguration(abstract: "Download an open face model from its authors and convert it on this Mac.")
+            static let configuration = CommandConfiguration(abstract: "Download an open face model from its authors and convert it on this Mac, or have a face model the settings name install itself.")
 
-            @Argument(help: "sface or auraface.") var id: String
+            @Argument(help: "sface or auraface, or a face model the settings file names (`pool people models` lists it).") var id: String
             @Flag(help: "8-bit weights: a quarter of the size, a little less exact.") var small = false
+            @Flag(help: "The person accepts the licence of the face model the settings name; only they add it.") var acceptLicense = false
             @OptionGroup var output: DocumentOptions
 
             func run() async throws {
                 let format = output.resolved
-                try await runCommand(format: format) { [id, small] () throws(PoolError) in
+                try await runCommand(format: format) { [id, small, acceptLicense] () throws(PoolError) in
+                    if let connector = try macInternals.faceConnectors().first(where: { $0.id == id.lowercased() }) {
+                        guard !small else { throw .query(.invalidArgument("--small only applies to open face models converted on this Mac.")) }
+                        let session = try connector.start()
+                        defer { session.close() }
+                        let hello = session.hello
+                        guard acceptLicense else { throw .people(.licenseNotAccepted(connector.id, license: hello.license, url: hello.licenseURL)) }
+                        let name = Output.terminalSafe(hello.name)
+                        try await session.install { Progress.line("installing \(name): \(Int(($0 * 100).rounded()))%") }
+                        Progress.finish()
+                        printDone("Installed \(name).", format: format, next: [
+                            Next("pool index --people --face-model \(Argv.quoted(connector.id))", why: "Reads faces with it; takes minutes, so ask the person first."),
+                        ])
+                        return
+                    }
+                    guard !acceptLicense else { throw .query(.invalidArgument("--accept-license is for a face model the settings file names; the open models are Apache 2.0.")) }
                     let model = try FaceModel.named(id)
                     let converter = Bundle.module.url(forResource: "Converters", withExtension: nil)?.appending(path: "faces.py")
                     try await model.install(converter: converter.flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil }, palettized: small) { Progress.line($0) }
@@ -326,14 +352,25 @@ struct PeopleCommand: AsyncParsableCommand {
         }
 
         struct Remove: AsyncParsableCommand, Writes {
-            static let configuration = CommandConfiguration(abstract: "Delete an installed face model's files.")
+            static let configuration = CommandConfiguration(abstract: "Delete an installed face model's files, or have a face model the settings name delete its own.")
 
-            @Argument(help: "sface or auraface.") var id: String
+            @Argument(help: "sface or auraface, or a face model the settings file names, which deletes its own files.") var id: String
             @OptionGroup var output: DocumentOptions
 
             func run() async throws {
                 let format = output.resolved
                 try await runCommand(format: format) { [id] () throws(PoolError) in
+                    if let connector = try macInternals.faceConnectors().first(where: { $0.id == id.lowercased() }) {
+                        let session = try connector.start()
+                        defer { session.close() }
+                        try await session.remove()
+                        // The folder pool made for it goes once the program has emptied it.
+                        if (try? FileManager.default.contentsOfDirectory(atPath: connector.directory.path))?.isEmpty == true {
+                            try? FileManager.default.removeItem(at: connector.directory)
+                        }
+                        printDone("Removed what \(Output.terminalSafe(session.hello.name)) installed.", format: format)
+                        return
+                    }
                     let model = try FaceModel.named(id)
                     try model.uninstall()
                     printDone("Removed \(model.name).", format: format)
@@ -365,7 +402,7 @@ struct PeopleCommand: AsyncParsableCommand {
             try await runCommand(format: .json) { [link, accept, merge, attach, attachMargin, minNeighbours, density, minPixels, minQuality, minSharpness, truth, faceModel] () throws(PoolError) in
                 guard let truth = PeopleScore.Truth(rawValue: truth) else { throw .query(.invalidArgument("--truth is faces, photos or folders.")) }
                 let (store, _) = try makeStore()
-                let source = faceModel.map { $0 == FaceEmbedders.apple ? FaceEmbedders.appleSourceID : $0 }
+                let source = faceModel.map(macInternals.faceSource(forModel:))
                 let tuned = FaceGrouping.Options.tuned(for: source ?? FaceEmbedders.appleSourceID)
                 var gate = FaceGate()
                 if let minPixels { gate.minimumPixels = minPixels }

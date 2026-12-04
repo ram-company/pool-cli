@@ -2,7 +2,9 @@ import ArgumentParser
 import AsyncAlgorithms
 import Darwin
 import Foundation
-import PoolCLICore
+@_spi(PoolCLI) import PoolCLICore
+@_spi(PoolCLI) import PoolModelsSigLIP
+@_spi(PoolCLI) import PoolCategoriesHead
 
 struct IndexCommand: AsyncParsableCommand, Writes {
     static let configuration = CommandConfiguration(
@@ -135,7 +137,7 @@ struct IndexCommand: AsyncParsableCommand, Writes {
             // The provider consent was checked against, resolved once: the settings may change while this waits for the lock.
             let chat = try describerModel?.chat(config: config)
             // Chosen before the lock: a model that is missing must not cost a wait.
-            let faceEmbedding = people ? try FaceEmbedding(model: faceModel, embedders: macInternals.faces, openModel: macInternals.config.makeFaceEmbedder) : nil
+            let faceEmbedding = people ? try FaceEmbedding(model: faceModel, embedders: macInternals.faces, connectors: try macInternals.faceConnectors(), openModel: macInternals.openFaceModel) : nil
             if searchModel.isBuiltIn, !searchModel.isInstalled {
                 try await installModels()
             }
@@ -181,13 +183,24 @@ struct IndexCommand: AsyncParsableCommand, Writes {
                     let lock = try await fromIndex { () async throws(IndexError) in try await IndexLock.acquire(for: PhotoStore.defaultURL, waiting: watch || videos || creators || readText || describe || people) { pid in
                         Progress.line("Waiting for the indexer (pid \(pid)) to finish its pass")
                     } }
-                    let summary = try await indexPass(indexer, sources: sources, options: options)
+                    // The service keeps to the power setting; a pass the person runs by hand does not.
+                    var passOptions = options
+                    if watch {
+                        // Read again each pass, so `pool config set service.power` reaches a running service.
+                        // The startup settings only when the file cannot be read now; unset means the default.
+                        let policy = ((try? PoolSettings.load()) ?? config).service?.policy ?? .pauseOnLowPower
+                        passOptions.pause = policy.check(isBackgroundWake: true)
+                    }
+                    let summary = try await indexPass(indexer, sources: sources, options: passOptions)
                     // A folder that did not answer would hold every job's reads of its photos the same way.
                     let answering = sources.filter { !summary.notAnswering.contains($0.id) }
                     // A suggestion never carries an agreement, and the job that needed it would be refused without one.
                     let retry = describerModel?.uploadsPhotos(config: config) == true ? Argv.rerun(keeping: Self.passOptions) : Argv.rerun()
-                    let screenshots = try screenshotLabeler?.readyForPool()
-                    _ = try await fromIndexer { () async throws(IndexingError<PoolError>) in try await indexer.labelCategories(screenshots: screenshots, photoHead: PhotoCategoryHead.installed) }
+                    // A paused pass leaves the categories for one the setting lets run; only the service pauses, and it runs no jobs.
+                    if summary.paused == nil {
+                        let screenshots = try screenshotLabeler?.readyForPool()
+                        _ = try await fromIndexer { () async throws(IndexingError<PoolError>) in try await indexer.labelCategories(screenshots: screenshots, photoHead: PhotoCategoryHead.installed) }
+                    }
                     // Settled against the index as this pass left it: a photo it imported has its place only now.
                     let scope = try store.resolved(asked)
                     let videoScope = videos ? scope : nil
@@ -221,8 +234,11 @@ struct IndexCommand: AsyncParsableCommand, Writes {
                     }
                     var peopleSummary: Indexer.PeopleSummary?
                     if let faceEmbedding {
+                        // A connector's program runs for this pass alone.
+                        let facePass = try faceEmbedding.pass(connectors: try macInternals.faceConnectors())
+                        defer { facePass.end() }
                         for source in answering {
-                            let part = try await indexer.readFaces(source: source, query: scope, embedding: faceEmbedding)
+                            let part = try await indexer.readFaces(source: source, query: scope, pass: facePass)
                             peopleSummary = peopleSummary.map { $0 + part } ?? part
                         }
                         Progress.finish()
@@ -231,7 +247,9 @@ struct IndexCommand: AsyncParsableCommand, Writes {
                         let record: PeopleRecord
                         do throws(PeopleError) { record = try store.people.load() } catch { throw PoolError(error) }
                         peopleSummary?.grouping = try People.regroup(
-                            store: store, record: record, source: faceEmbedding.source, revision: faceEmbedding.revision)
+                            store: store, record: record, source: facePass.source, revision: facePass.revision) { source, revision throws(PoolError) in
+                                try macInternals.grouper(for: source, revision: revision, pass: facePass)
+                            }
                         Progress.finish()
                     }
                     var videoSummary: IndexSummary?
@@ -260,18 +278,19 @@ struct IndexCommand: AsyncParsableCommand, Writes {
                             problems: summary.problems.isEmpty ? nil : summary.problems,
                         ), next: summary.problemNext(retry: retry) + (peopleSummary == nil ? [] : [PeopleDesk.unnamedGroups, Next("pool people", why: "Everyone with a name, named here or in Photos.")])))
                     } else {
-                        let rate = summary.embeddingSeconds > 0 ? Double(summary.embedded) / summary.embeddingSeconds : 0
-                        print("Embedded \(summary.embedded) photos in \(Int(summary.seconds)) s (\(String(format: "%.0f", rate))/s while embedding; \(summary.fromLocal) on this Mac, \(summary.fromRemote) from iCloud, \(summary.encoders) encoders). \(summary.progress.embedded) of \(summary.progress.total) indexed, \(summary.unavailable) unavailable this pass, \(summary.progress.failed) failed, \(summary.progress.located) with a location.")
+                        let rate = summary.embeddingDuration > .zero ? Double(summary.embedded) / summary.embeddingDuration.seconds : 0
+                        print("Embedded \(summary.embedded) photos in \(Int(summary.duration.seconds)) s (\(String(format: "%.0f", rate))/s while embedding; \(summary.fromLocal) on this Mac, \(summary.fromRemote) from iCloud, \(summary.encoders) encoders). \(summary.progress.embedded) of \(summary.progress.total) indexed, \(summary.unavailable) unavailable this pass, \(summary.progress.failed) failed, \(summary.progress.located) with a location.")
+                        if let paused = summary.paused { print("Paused for \(paused.code) by service.power; the next pass goes on from here.") }
                         for problem in summary.problems {
                             printError("warning: \(Output.terminalSafe(problem.message)) Its photos stay in the index as they were.\n")
                             if let hint = problem.hint { printError("hint: \(Output.terminalSafe(hint))\n") }
                         }
                         printNext(summary.problemNext(retry: retry))
                         if let creatorSummary {
-                            print("Read the creator app of \(creatorSummary.checked) photos in \(Int(creatorSummary.seconds)) s; \(creatorSummary.found) had one recorded, \(creatorSummary.unreadable) could not be read and wait for the next run.")
+                            print("Read the creator app of \(creatorSummary.checked) photos in \(Int(creatorSummary.duration.seconds)) s; \(creatorSummary.found) had one recorded, \(creatorSummary.unreadable) could not be read and wait for the next run.")
                         }
                         if let textSummary {
-                            print("Read the text in \(textSummary.read) photos in \(Int(textSummary.seconds)) s; \(textSummary.withText) have some, \(textSummary.unreadable) could not be loaded and wait for the next run.")
+                            print("Read the text in \(textSummary.read) photos in \(Int(textSummary.duration.seconds)) s; \(textSummary.withText) have some, \(textSummary.unreadable) could not be loaded and wait for the next run.")
                         }
                         if let describeSummary, let describerModel {
                             print("Described \(describeSummary.described) photos with \(describerModel.name) in \(Int(describeSummary.seconds)) s; \(describeSummary.unreadable) could not be loaded and wait for the next run.")
@@ -282,11 +301,13 @@ struct IndexCommand: AsyncParsableCommand, Writes {
                             printNext([PeopleDesk.unnamedGroups])
                         }
                         if let videoSummary, let frames {
-                            print("Analyzed \(videoSummary.embedded) videos in \(Int(videoSummary.seconds)) s (\(videoSummary.fromLocal) on this Mac, \(videoSummary.fromRemote) from iCloud, \(videoSummary.unavailable) unreadable). \(frames.indexed) of \(frames.videos) videos analyzed, \(frames.frames) frames.")
+                            print("Analyzed \(videoSummary.embedded) videos in \(Int(videoSummary.duration.seconds)) s (\(videoSummary.fromLocal) on this Mac, \(videoSummary.fromRemote) from iCloud, \(videoSummary.unavailable) unreadable). \(frames.indexed) of \(frames.videos) videos analyzed, \(frames.frames) frames.")
                         }
                     }
                     // A file gets output in blocks: without this the service's log trails its passes by hours.
                     if watch { fflush(nil) }
+                    // The store stays open, so SQLite never empties the log; a paused pass leaves that disk work.
+                    if watch, summary.paused == nil { store.reclaimLog() }
                 }
                 guard watch else { break }
                 guard await wakeups.next() != nil, !Task.isCancelled else { throw .cancelled }
@@ -343,6 +364,7 @@ func installPhotoHead() async throws(PoolError) -> Bool {
         let reason = switch error {
         case .cancelled: throw PoolError.cancelled
         case .downloadFailed(let reason), .unreadable(let reason): reason
+        @unknown default: String(describing: error)
         }
         printError("warning: the photo categories could not be downloaded (\(reason)); until they are, only screenshots get a category, and a later `pool index` tries again.\n")
         return false
@@ -357,7 +379,17 @@ enum Progress {
         guard isTerminal else { return }
         switch status {
         case .idle: break
+        case .readingLibrary(let listing?): line("Reading the library: \(listing.total - listing.remaining) of \(listing.total) photos")
         case .readingLibrary: line("Reading the library…")
+        case .listingLibrary(.people): line("Reading the library: people")
+        case .listingLibrary(.albums): line("Reading the library: albums")
+        case .listingLibrary(.namedFaces): line("Reading the library: named faces")
+        case .listingLibrary: line("Reading the library…")
+        case .savingLibrary(.photos, let done, let total): line("Saving the listing: \(done * 100 / max(total, 1))%")
+        case .savingLibrary(.albums, let done, let total): line("Saving albums: \(done) of \(total) album photos")
+        case .savingLibrary(.events, let done, let total): line("Grouping photos into events: \(done * 100 / max(total, 1))%")
+        case .savingLibrary(.places, let done, let total): line("Naming places: \(done * 100 / max(total, 1))%")
+        case .savingLibrary: line("Saving the listing…")
         case .loadingModel: line("Loading the model (the first run compiles it for the Neural Engine)…")
         case .embedding(let progress, let rate):
             let left = rate > 0 ? " · \(Int(Double(progress.remaining) / rate / 60)) min left" : ""
@@ -367,6 +399,8 @@ enum Progress {
         case .readingText(let read, let withText): line("Reading text: \(withText) of \(read) photos have some")
         case .describing(let described): line("Describing photos: \(described) done")
         case .readingFaces(let read, let faces): line("Reading faces: \(faces) in \(read) photos")
+        case .paused(let reason, let progress): line("Paused (\(reason.code)): \(progress.embedded) of \(progress.total) photos")
+        @unknown default: break
         }
     }
 

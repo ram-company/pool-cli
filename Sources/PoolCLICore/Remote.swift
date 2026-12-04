@@ -1,5 +1,6 @@
 import Foundation
 internal import CoreGraphics
+@_spi(PoolCLI) import PoolModels
 
 /// A model that runs on a provider's servers: every photo it embeds is uploaded there, and every
 /// search sends the query text.
@@ -94,7 +95,7 @@ enum HTTP {
                     throw PoolError.model(.remoteFailed(answer))
                 }
                 let retryAfter = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Retry-After").flatMap(Double.init)
-                wait = .seconds(min(retryAfter ?? pow(2, Double(attempt - 1)), 60))
+                wait = retryAfter.flatMap { Duration(seconds: min($0, 60)) } ?? .seconds(pow(2, Double(attempt - 1)))
             } catch let error as PoolError {
                 throw error
             } catch {

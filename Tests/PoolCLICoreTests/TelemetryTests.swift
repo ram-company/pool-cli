@@ -1,5 +1,5 @@
 import Foundation
-@testable import PoolCLICore
+@_spi(PoolCLI) @testable import PoolCLICore
 import Synchronization
 import Testing
 

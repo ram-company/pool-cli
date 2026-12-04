@@ -1,7 +1,8 @@
 import ArgumentParser
 import Darwin
 import Foundation
-import PoolCLICore
+@_spi(PoolCLI) import PoolCLICore
+@_spi(PoolCLI) import PoolIndexSQLite
 
 // MARK: - doctor
 
@@ -41,6 +42,28 @@ struct DoctorCommand: AsyncParsableCommand {
                 }
             }
         }
+    }
+
+    /// A complete index starts with its photo count (the end-to-end script reads it); an empty one is
+    /// no index yet, and photos no lane could read are named with the way to try them again.
+    static func indexCheck(_ progress: IndexProgress) -> Check {
+        guard progress.total > 0 else {
+            return Check(
+                name: "index", status: .warn, detail: "0 photos: nothing is indexed yet",
+                next: Next("pool index", why: "Reads the sources and embeds every photo; the first pass downloads the search model."))
+        }
+        guard progress.isComplete else {
+            return Check(
+                name: "index", status: .warn, detail: "\(progress.embedded) of \(progress.total) indexed; search needs --partial until done",
+                next: Next("pool status", why: "Shows indexing progress."))
+        }
+        guard progress.failed > 0 else {
+            return Check(name: "index", status: .ok, detail: "\(progress.embedded) photos, \(progress.located) with a location", next: nil)
+        }
+        return Check(
+            name: "index", status: .ok,
+            detail: "\(progress.embedded) photos, \(progress.located) with a location; \(progress.failed) could not be read",
+            next: Next("pool index --retry-failures", why: "Tries the photos no pass could read once more."))
     }
 
     static func checks() -> [Check] {
@@ -99,10 +122,7 @@ struct DoctorCommand: AsyncParsableCommand {
             let progress = try fromIndex { () throws(IndexError) in try store.progress() }
             let frames = try fromIndex { () throws(IndexError) in try store.frameProgress() }
             let creators = try fromIndex { () throws(IndexError) in try store.creatorProgress() }
-            checks.append(progress.isComplete
-                ? Check(name: "index", status: .ok, detail: "\(progress.embedded) photos, \(progress.located) with a location", next: nil)
-                : Check(name: "index", status: .warn, detail: "\(progress.embedded) of \(progress.total) indexed; search needs --partial until done",
-                        next: Next("pool status", why: "Shows indexing progress.")))
+            checks.append(Self.indexCheck(progress))
             let people = try PeopleDesk(store: store).list()
             let faces = try fromIndex { () throws(IndexError) in try store.faceProgress() }
             // Without Photos access, this read shows the Photos prompt and waits on its answer.

@@ -4,8 +4,8 @@ set -euo pipefail
 pool="$1"
 work="$2"
 
-# Seconds per call. With each call's 10 s of grace these sum to 1,570 s, which must stay under the
-# end-to-end step's timeout-minutes in .github/workflows/sdk-cli.yml (27 min, 1,620 s), so the script names the hang.
+# Seconds per call. With each call's 10 s of grace these sum to 2,110 s, which must stay under the
+# end-to-end step's timeout-minutes in .github/workflows/sdk-cli.yml (36 min, 2,160 s), so the script names the hang.
 images_deadline=120
 version_deadline=30
 sources_deadline=30
@@ -17,6 +17,8 @@ change_deadline=30
 telemetry_deadline=60
 telemetry_status_deadline=15
 pipe_deadline=15
+kill_deadline=120
+resume_deadline=300
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 images="$work/images"
@@ -97,6 +99,9 @@ count="$(bounded "$images_deadline" swift "$here/make-images.swift" "$images")" 
 run_pool "$version_deadline" version --version
 run_pool "$sources_deadline" sources-add sources add "$images"
 check sources-add "d['success']" "pool sources add did not succeed"
+# Before the first pass the index is empty: doctor says so and offers the pass.
+run_pool "$doctor_deadline" doctor-empty doctor
+check doctor-empty "any(c['name'] == 'index' and c['status'] == 'warn' and c.get('next', {}).get('command') == 'pool index' for c in d['data']['items'])" "pool doctor did not call an empty index a warning with pool index as its fix"
 run_pool "$index_deadline" index index
 check index "d['success'] and d['data']['index']['embedded'] == $count" "pool index did not embed all $count images"
 check index "d['data']['index']['failed'] == 0 and d['data']['index']['progress']['failed'] == 0" "pool index failed on some images"
@@ -182,6 +187,35 @@ check doctor "not any(c['name'] == 'settings' for c in d['data']['items'])" "poo
 # suggests `pool index --people` or Full Disk Access, whichever this Mac's grants call for, and either is marked.
 check doctor "any(c['name'] == 'people' and c.get('next', {}).get('writes') is True and c['next'] in d.get('next', []) for c in d['data']['items'])" "pool doctor's people fix is missing, not marked, or not in its next"
 check doctor "all(n.get('writes') is True for n in d.get('next', []) + [c['next'] for c in d['data']['items'] if 'next' in c] if n['command'].split()[:2] in (['pool', 'index'], ['pool', 'service'], ['pool', 'permissions']) or n['command'].split()[0] != 'pool')" "pool doctor suggests a command that writes or needs the person without marking it"
+
+# A pass killed outright goes on where it stopped when pool index runs again: nothing it committed is lost,
+# nothing fails, and at most the batches in flight are embedded twice. A second index of its own beside the
+# first, with the same model: many copies of the images, so the kill lands while the pass embeds.
+copies="$work/copies"
+mkdir -p "$copies"
+for n in $(seq 1 400); do mkdir "$copies/$n" && cp "$images"/*.png "$copies/$n/"; done
+total=$((400 * count))
+export POOL_DATABASE="$work/killed/index.sqlite"
+run_pool "$sources_deadline" killed-sources sources add "$copies"
+perl -e 'setpgrp(0, 0); exec @ARGV' "$pool" index < /dev/null > "$out/killed.json" 2> "$out/killed.err" &
+group=$!
+embedded=0
+for _ in $(seq 1 $((kill_deadline * 5))); do
+  embedded="$("$pool" status --format json < /dev/null 2> /dev/null | python3 -c "import json, sys; print(json.load(sys.stdin)['data']['index']['embedded'])" 2> /dev/null || echo 0)"
+  [[ "$embedded" -gt 0 ]] && break
+  kill -0 "$group" 2> /dev/null || break
+  sleep 0.2
+done
+kill -KILL -"$group" 2> /dev/null || true
+wait "$group" 2> /dev/null || true
+[[ "$embedded" -gt 0 ]] || { cat "$out/killed.err" >&2; fail "the pass to kill embedded nothing within ${kill_deadline} s"; }
+run_pool "$doctor_deadline" killed-status status
+check killed-status "0 < d['data']['index']['embedded'] < $total" "the pass was not killed partway: it had embedded none or all of $total"
+check killed-status "d['data'].get('indexerPID') is None" "the killed pass still holds the index lock"
+run_pool "$resume_deadline" resumed index
+check resumed "d['data']['index']['failed'] == 0 and d['data']['index']['progress']['failed'] == 0" "the pass after the kill failed on some images"
+check resumed "d['data']['index']['progress']['embedded'] == d['data']['index']['progress']['total'] == $total" "the pass after the kill did not finish the index"
+export POOL_DATABASE="$work/data/index.sqlite"
 
 if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
   python3 - "$out" >> "$GITHUB_STEP_SUMMARY" <<'PY'

@@ -1,5 +1,19 @@
 public import Foundation
-internal import PoolSearchScan
+@_spi(PoolCLI) internal import PoolSearchScan
+@_spi(PoolCLI) import PoolModels
+@_spi(PoolCLI) import PoolModelsCoreML
+@_spi(PoolCLI) import PoolModelsSigLIP
+@_spi(PoolCLI) import PoolCategoriesHead
+@_spi(PoolCLI) import PoolIndexPipeline
+@_spi(PoolCLI) import PoolIndexSQLite
+@_spi(PoolCLI) import PoolIndex
+@_spi(PoolCLI) import PoolPlaces
+@_spi(PoolCLI) import PoolPlacesGeoNames
+@_spi(PoolCLI) import PoolPeopleFile
+@_spi(PoolCLI) import PoolSearch
+@_spi(PoolCLI) import PoolPeople
+@_spi(PoolCLI) import PoolTextVision
+@_spi(PoolCLI) import PoolFaces
 
 /// Where pool keeps what it makes and downloads: the index, models and place files. `POOL_DATA`
 /// points at another folder (a bigger disk, a second setup, tests); `POOL_DATABASE` still names the
@@ -141,7 +155,7 @@ extension PhotoStore {
     }
 
     /// The index with pool's own people file, place names and photo head.
-    public convenience init(
+    package convenience init(
         url: URL = PhotoStore.defaultURL, signature: String, people: any PeopleStore = JSONPeopleStore(), photoHead: PhotoCategoryHead? = .installed,
     ) throws(PoolIndex.IndexError) {
         try self.init(
@@ -158,7 +172,7 @@ extension PhotoStore {
 
 extension Indexer {
     /// Reads text with Apple Vision and places photos with the installed place names.
-    public convenience init(store: PhotoStore, embedding: EmbeddingService) {
+    package convenience init(store: PhotoStore, embedding: EmbeddingService) {
         self.init(store: store, embedding: embedding, text: TextReader(), places: InstalledPlaceLookup())
     }
 }
@@ -230,6 +244,13 @@ struct PoolErrorSearchIndex: SearchIndex {
     }
 
     func withWords(among ids: [String]) throws(PoolError) -> Set<String> { try fromIndex { () throws(PoolIndex.IndexError) in try store.withWords(among: ids) } }
+    func holdsReadText() throws(PoolError) -> Bool { try fromIndex { () throws(PoolIndex.IndexError) in try store.holdsReadText() } }
+    func categories(of ids: [String]) throws(PoolError) -> [String: String] { try fromIndex { () throws(PoolIndex.IndexError) in try store.categories(of: ids) } }
+
+    func wordsFound(of texts: [String], in ids: [String]) throws(PoolError) -> [String: [String]] {
+        try fromIndex { () throws(PoolIndex.IndexError) in try store.wordsFound(of: texts, in: ids) }
+    }
+    func text(of id: String) throws(PoolError) -> String? { try fromIndex { () throws(PoolIndex.IndexError) in try store.text(of: id) } }
 
     func scanFrames(_ visit: (String, Double, UnsafeBufferPointer<Float16>) throws -> Void) throws(PoolError) {
         var thrown: (any Error)?
@@ -274,7 +295,7 @@ public struct Search: Sendable {
     let store: PhotoStore
 
     /// An indexer counts when it holds the lock of the index in use (`POOL_DATABASE` or the data folder's).
-    public init(store: PhotoStore, embedding: EmbeddingService) {
+    package init(store: PhotoStore, embedding: EmbeddingService) {
         self.store = store
         base = .init(index: PoolErrorSearchIndex(store: store), people: CurrentPeople(store: store), model: embedding.model, backend: embedding) {
             IndexLock.holder(for: PhotoStore.defaultURL) != nil
@@ -283,6 +304,11 @@ public struct Search: Sendable {
 
     public func results(for query: PhotoQuery) async throws(PoolError) -> SearchResults {
         do throws(PoolSearch.SearchError<PoolError>) { return try await base.results(for: query) } catch { throw PoolError(error) }
+    }
+
+    /// `query` as a plain `pool search` runs it: ranked by words too once the index holds read text.
+    public func rankedByWordsWhenRead(_ query: PhotoQuery) throws(PoolError) -> PhotoQuery {
+        do throws(PoolSearch.SearchError<PoolError>) { return try base.rankedByWordsWhenRead(query) } catch { throw PoolError(error) }
     }
 
     /// The page's results as printed, each with what the index holds to judge it: its category,
@@ -301,15 +327,15 @@ public struct Search: Sendable {
 
 /// PoolKit's area search over `store`, resolving `--person` with the people code.
 public struct AreaSearch: Sendable {
-    public typealias Options = AreaSearchOptions
+    @_spi(PoolCLI) public typealias Options = AreaSearchOptions
 
     let base: PoolSearchScan.AreaSearch<PoolError>
 
-    public init(store: PhotoStore, embedding: EmbeddingService) {
+    package init(store: PhotoStore, embedding: EmbeddingService) {
         base = .init(index: PoolErrorSearchIndex(store: store), people: CurrentPeople(store: store), backend: embedding)
     }
 
-    public func results(_ collection: AreaCollection, options: Options = Options()) async throws(PoolError) -> [AreaResult] {
+    @_spi(PoolCLI) public func results(_ collection: AreaCollection, options: Options = Options()) async throws(PoolError) -> [AreaResult] {
         try await base.results(collection, options: options)
     }
 }
@@ -354,6 +380,56 @@ public struct PoolSettings: Codable, Sendable, Equatable {
         public var decider: String?
     }
 
+    /// A face model of the person's own: a program pool runs and speaks `pool-faces/1` with (`.docs/people.md`).
+    public struct FaceModelEntry: Codable, Sendable, Equatable {
+        public var id: String
+        /// An absolute path, never looked up on `PATH`, so what runs is the file the settings name.
+        public var command: String
+        public var arguments: [String]?
+
+        public init(id: String, command: String, arguments: [String]? = nil) {
+            self.id = id
+            self.command = command
+            self.arguments = arguments
+        }
+
+        private enum CodingKeys: String, CodingKey { case id, command, arguments }
+        private struct AnyKey: CodingKey {
+            var stringValue: String
+            var intValue: Int? { nil }
+            init(stringValue: String) { self.stringValue = stringValue }
+            init?(intValue: Int) { nil }
+        }
+
+        /// A misspelt key would run the program some other way than the person meant, so it is refused.
+        public init(from decoder: any Decoder) throws {
+            let all = try decoder.container(keyedBy: AnyKey.self)
+            if let unknown = all.allKeys.first(where: { CodingKeys(stringValue: $0.stringValue) == nil }) {
+                throw DecodingError.dataCorruptedError(forKey: unknown, in: all, debugDescription: "a face model takes id, command and arguments only")
+            }
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            id = try container.decode(String.self, forKey: .id)
+            command = try container.decode(String.self, forKey: .command)
+            arguments = try container.decodeIfPresent([String].self, forKey: .arguments)
+        }
+    }
+
+    /// How the background service treats power: PoolKit's presets by name; unset is `pause-on-low-power`.
+    public struct Service: Codable, Sendable, Equatable {
+        public var power: String?
+
+        public static let powerNames = ["pause-on-low-power", "only-while-charging", "always"]
+
+        /// The PoolKit preset the setting names.
+        public var policy: PowerPolicy {
+            switch power {
+            case "only-while-charging": .onlyWhileCharging
+            case "always": .unrestricted
+            default: .pauseOnLowPower
+            }
+        }
+    }
+
     /// Whether the command-line tool records anonymous usage counts; unset means it does.
     public struct TelemetryChoice: Codable, Sendable, Equatable {
         public var enabled: Bool?
@@ -377,6 +453,8 @@ public struct PoolSettings: Codable, Sendable, Equatable {
     public var providers: [ProviderEntry]?
     public var deciders: [Decider]?
     public var describers: [DescriberEntry]?
+    public var faceModels: [FaceModelEntry]?
+    public var service: Service?
 
     public init() { }
 
@@ -391,6 +469,11 @@ public struct PoolSettings: Codable, Sendable, Equatable {
         providers = try container.decodeIfPresent([ProviderEntry].self, forKey: .providers)
         deciders = try container.decodeIfPresent([Decider].self, forKey: .deciders)
         describers = try container.decodeIfPresent([DescriberEntry].self, forKey: .describers)
+        faceModels = try container.decodeIfPresent([FaceModelEntry].self, forKey: .faceModels)
+        service = try container.decodeIfPresent(Service.self, forKey: .service)
+        if let power = service?.power, !Service.powerNames.contains(power) {
+            throw DecodingError.dataCorruptedError(forKey: .service, in: container, debugDescription: "service.power is \(Service.powerNames.joined(separator: ", ")).")
+        }
     }
 
     public static var url: URL { location.url }
@@ -477,6 +560,18 @@ public struct PoolSettings: Codable, Sendable, Equatable {
         // A describer or decider of the file's own may stand in for a built-in one, and those have dots.
         for id in (describers ?? []).map(\.id) where !Self.isPlainID(id, dots: true) { throw Self.badID("describers", id, file) }
         for id in (deciders ?? []).map(\.id) where !Self.isPlainID(id, dots: true) { throw Self.badID("deciders", id, file) }
+        var faceIDs = Set<String>()
+        for entry in faceModels ?? [] {
+            let id = Argv.quoted(Output.terminalSafe(entry.id))
+            guard Self.isPlainID(entry.id) else { throw Self.badID("faceModels", entry.id, file) }
+            guard !FaceEmbedders.builtInSources.contains(entry.id), entry.id != FaceEmbedders.apple else {
+                throw .config("\(file.path) is not valid: the faceModels id \(id) is a face model pool has; give the program another id.")
+            }
+            guard faceIDs.insert(entry.id).inserted else { throw .config("\(file.path) is not valid: the faceModels id \(id) is used twice.") }
+            guard entry.command.hasPrefix("/") else {
+                throw .config("\(file.path) is not valid: the command of the face model \(id) must be an absolute path, such as /usr/local/bin/\(entry.id).")
+            }
+        }
     }
 
     private static func badID(_ list: String, _ id: String, _ file: URL) -> PoolError {
@@ -498,7 +593,7 @@ public struct PoolSettings: Codable, Sendable, Equatable {
 
     /// Every setting `pool config get` and `set` know, with its current value.
     public static let keys = [
-        "search.model", "search.encoders", "describe.describer", "verify.decider", "telemetry.enabled",
+        "search.model", "search.encoders", "describe.describer", "verify.decider", "telemetry.enabled", "service.power",
         "providers.<id>.baseURL", "providers.<id>.accountID", "providers.<id>.kind", "providers.<id>.auth",
     ]
 
@@ -510,6 +605,7 @@ public struct PoolSettings: Codable, Sendable, Equatable {
         case "describe.describer": return describe?.describer
         case "verify.decider": return verify?.decider
         case "telemetry.enabled": return telemetry?.enabled.map { $0 ? "true" : "false" }
+        case "service.power": return service?.power
         case "providers":
             let entry = providers?.first { $0.id == parts[1] }
             switch parts[2] {
@@ -545,6 +641,11 @@ public struct PoolSettings: Codable, Sendable, Equatable {
         case "telemetry.enabled":
             guard value == nil || value == "true" || value == "false" else { throw PoolError.config("telemetry.enabled is true or false.") }
             telemetry = value.map { TelemetryChoice(enabled: $0 == "true") }
+        case "service.power":
+            guard value.map(Service.powerNames.contains) ?? true else {
+                throw PoolError.config("service.power is \(Service.powerNames.joined(separator: ", ")).")
+            }
+            service = value.map { Service(power: $0) }
         case "providers":
             guard Self.isPlainID(parts[1]) else {
                 throw .config("A provider's id is lowercase letters, digits, - or _, starting with a letter or digit, at most 64 long.")

@@ -114,9 +114,10 @@ check "the README, the cask and the installer give the same first steps" \
   '[ -n "$readme_steps" ] && [ "$readme_steps" = "$cask_steps" ] && [ "$readme_steps" = "$installer_steps" ]'
 
 # A release carries its own installer, so a later change to the default branch never reaches someone installing that release.
-installer_urls="$(grep -ohE 'https://[^ `"<>)]*install\.sh' "$installer" "$folder/README.md" "$folder/AGENTS.md" "$folder/.docs/"*.md "$folder/Release/pool.rb" || true)"
+# pool.day/cli/install redirects to the latest release's copy.
+installer_urls="$(grep -ohE 'https://[^ `"<>)]*(install\.sh|/cli/install)' "$installer" "$folder/README.md" "$folder/AGENTS.md" "$folder/.docs/"*.md "$folder/Release/pool.rb" || true)"
 check "every link to the installer is a release's copy" \
-  '[ -n "$installer_urls" ] && ! grep -vqE "^https://github\.com/ram-company/pool-cli/releases/(latest/download|download/v[0-9][0-9.]*)/install\.sh$" <<< "$installer_urls"'
+  '[ -n "$installer_urls" ] && ! grep -vqE "^(https://github\.com/ram-company/pool-cli/releases/(latest/download|download/v[0-9][0-9.]*)/install\.sh|https://pool\.day/cli/install)$" <<< "$installer_urls"'
 
 # A curl that records what it was asked for and fails, so no download happens.
 mkdir -p "$root/fake-bin"

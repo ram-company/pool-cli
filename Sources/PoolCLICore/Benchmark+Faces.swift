@@ -3,6 +3,7 @@ internal import CoreGraphics
 public import Foundation
 internal import ImageIO
 internal import Vision
+@_spi(PoolCLI) import PoolFaces
 
 extension Benchmark {
     public struct FaceRow: Sendable, Codable {
@@ -35,7 +36,7 @@ extension Benchmark {
     /// Tells how well each face model separates people on a folder of labelled photos: one subfolder
     /// per person, and only photos with exactly one face count. `folders` are converted open models
     /// (`face.mlpackage` or `.mlmodelc` with `pool-face-model.json`), each timed on every compute unit.
-    public static func faces(photos root: URL, modelFolders folders: [URL], embedders: FaceEmbedders, progress: @Sendable (String) -> Void) async throws(PoolError) -> FaceReport {
+    @_spi(PoolCLI) public static func faces(photos root: URL, modelFolders folders: [URL], embedders: FaceEmbedders, progress: @Sendable (String) -> Void) async throws(PoolError) -> FaceReport {
         let manager = FileManager.default
         var files = [(person: String, url: URL)]()
         for person in (try? manager.contentsOfDirectory(at: root, includingPropertiesForKeys: nil))?.sorted(by: { $0.path < $1.path }) ?? [] {

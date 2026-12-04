@@ -2,12 +2,13 @@ import ArgumentParser
 import CoreGraphics
 import Darwin
 import Foundation
-import PoolCLICore
-import PoolTerminalUI
+@_spi(PoolCLI) import PoolCLICore
+@_spi(PoolCLI) import PoolTerminalUI
 import Synchronization
 
 extension PeopleCommand {
-    struct Review: AsyncParsableCommand {
+    /// `Writes`: it saves the names the person gives, and only the person at the terminal can answer it.
+    struct Review: AsyncParsableCommand, Writes {
         static let configuration = CommandConfiguration(
             abstract: "Go through the groups of faces nobody named, one at a time, on a full screen.",
             discussion: """

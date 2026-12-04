@@ -1,5 +1,5 @@
 import Foundation
-@testable import PoolCLICore
+@_spi(PoolCLI) @testable import PoolCLICore
 import Testing
 
 @Suite(.hermetic) struct UsageTests {
@@ -196,5 +196,27 @@ import Testing
         #expect(Next.albumSearch(in: [empty, trip])?.command == "pool search --album=\(Argv.quoted("Trip 2026")) --limit 20")
         #expect(Next.albumSearch(in: [empty]) == nil)
         #expect(Next.albumSearch(in: []) == nil)
+    }
+
+    @Test func aPageThatLeavesItemsOutOffersTheCommandForTheRest() {
+        #expect(Next.page(offset: 50, shown: 50, of: 198, "places", in: ["places", "--offset", "50"])
+            == [Next("pool places --offset 100", why: "The next page of 198 places.")])
+        #expect(Next.page(offset: 150, shown: 48, of: 198, "places", in: ["places"]).isEmpty)
+        // No page starts past the largest offset, so none is offered there.
+        #expect(Next.page(offset: 99_990, shown: 50, of: 200_000, "places", in: ["places"]).isEmpty)
+    }
+}
+
+/// Ids handed from one command to the next: a folder photo's id is its path, spaces and all.
+@Suite(.hermetic) struct PhotoIDTests {
+    @Test func aDashReadsOneIDALineFromStdin() throws {
+        let piped = "/Users/a/img dir/1.jpg\n/Users/a/img dir/2.jpg\r\n\n/Users/a/odd\u{2028}name.jpg\n"
+        #expect(try Argv.photoIDs(["-"]) { piped } == ["/Users/a/img dir/1.jpg", "/Users/a/img dir/2.jpg", "/Users/a/odd\u{2028}name.jpg"])
+        #expect(try Argv.photoIDs(["A/L0/001", "B/L0/001"]) { Issue.record("stdin read without a dash"); return "" } == ["A/L0/001", "B/L0/001"])
+    }
+
+    @Test func aDashBesideIDsOrOnEmptyStdinIsRefused() {
+        #expect(throws: PoolError.self) { try Argv.photoIDs(["-", "A/L0/001"]) { "" } }
+        #expect(throws: PoolError.self) { try Argv.photoIDs(["-"]) { "\n" } }
     }
 }

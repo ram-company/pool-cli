@@ -1,5 +1,5 @@
 import Foundation
-@testable import PoolCLICore
+@_spi(PoolCLI) @testable import PoolCLICore
 import Testing
 
 @Suite(.hermetic) struct ConfigTests {
@@ -15,6 +15,23 @@ import Testing
         #expect(unknown?.message.hasPrefix("There is no setting called nothing.here") == true)
         try config.set("providers.cloudflare.accountID", to: nil)
         #expect(config.providers == nil)
+    }
+
+    @Test func theServicesPowerSettingNamesPoolKitsPresetsAndRefusesAnythingElse() throws {
+        var config = PoolSettings()
+        #expect(try config.value(for: "service.power") == nil)
+        #expect(config.service?.policy == nil && PoolSettings.Service().policy.requiresCharging == false)
+        try config.set("service.power", to: "only-while-charging")
+        #expect(try config.value(for: "service.power") == "only-while-charging")
+        #expect(config.service?.policy.requiresCharging == true)
+        #expect(throws: PoolError.config("service.power is pause-on-low-power, only-while-charging, always.")) {
+            try config.set("service.power", to: "sometimes")
+        }
+        let decoded = try JSONDecoder().decode(PoolSettings.self, from: JSONEncoder().encode(config))
+        #expect(decoded == config)
+        #expect(throws: DecodingError.self) { try JSONDecoder().decode(PoolSettings.self, from: Data(#"{"service": {"power": "sometimes"}}"#.utf8)) }
+        try config.set("service.power", to: nil)
+        #expect(config.service == nil)
     }
 
     @Test func aConfigProviderOverridesABuiltInAddressOrAddsItsOwn() throws {
@@ -86,6 +103,29 @@ import Testing
         try Data(file.utf8).write(to: url)
         let error = #expect(throws: PoolError.self) { try PoolSettings.load(from: url) }
         #expect(error?.code == "config.invalid")
+    }
+
+    @Test(arguments: [
+        (#"{"faceModels": [{"id": "Desert Ant", "command": "/usr/local/bin/pool-faces"}]}"#, "must be lowercase letters"),
+        (#"{"faceModels": [{"id": "sface", "command": "/usr/local/bin/pool-faces"}]}"#, "is a face model pool has"),
+        (#"{"faceModels": [{"id": "apple", "command": "/usr/local/bin/pool-faces"}]}"#, "is a face model pool has"),
+        (#"{"faceModels": [{"id": "lab", "command": "/a"}, {"id": "lab", "command": "/b"}]}"#, "is used twice"),
+        (#"{"faceModels": [{"id": "lab", "command": "pool-faces-lab"}]}"#, "must be an absolute path"),
+        (#"{"faceModels": [{"id": "lab", "command": "/a", "args": ["--fast"]}]}"#, "id, command and arguments only"),
+    ])
+    func aFaceModelEntryIsAPlainNewIdAndAnAbsolutePath(file: String, says: String) throws {
+        let url = temporaryURL("config")
+        try Data(file.utf8).write(to: url)
+        let error = #expect(throws: PoolError.self) { try PoolSettings.load(from: url) }
+        #expect(error?.code == "config.invalid")
+        #expect(error?.message.contains(says) == true)
+    }
+
+    @Test func aFaceModelEntryNeedNotExistWhenTheFileLoads() throws {
+        let url = temporaryURL("config")
+        try Data(#"{"faceModels": [{"id": "lab", "command": "/nonexistent/pool-faces-lab", "arguments": ["--fast"]}]}"#.utf8).write(to: url)
+        let config = try #require(try PoolSettings.load(from: url))
+        #expect(config.faceModels == [.init(id: "lab", command: "/nonexistent/pool-faces-lab", arguments: ["--fast"])])
     }
 
     @Test func aProviderOfTheFilesOwnKeepsItsOwnKeyVariableAndBuiltInIdsWithDotsStandIn() throws {

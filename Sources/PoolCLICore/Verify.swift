@@ -1,5 +1,7 @@
 public import CoreGraphics
 public import Foundation
+@_spi(PoolCLI) import PoolIndexSQLite
+@_spi(PoolCLI) import PoolSearch
 
 /// Asks a decision model whether a photo belongs in a search for a text. Its answer is a
 /// probability, so one threshold holds for every text, unlike a similarity score. The question is
@@ -33,7 +35,7 @@ public struct ClefVerifier: Sendable {
 extension AreaSearch {
     /// Keeps, per area, the first `perArea` candidates (in rank order) Clef says show `text`, so a
     /// rejected pick makes room for the next one. A video is judged on its best moment.
-    public static func verify(
+    @_spi(PoolCLI) public static func verify(
         _ results: [AreaResult],
         text: String,
         perArea: Int,

@@ -2,6 +2,9 @@ public import Foundation
 internal import SearchEngineKit
 internal import Synchronization
 internal import Tokenizers
+@_spi(PoolCLI) import PoolModels
+@_spi(PoolCLI) import PoolModelsCoreML
+@_spi(PoolCLI) import PoolIndexSQLite
 
 /// Pool's remote models, which upload every photo and every search text to a provider, and the
 /// models found among the files in the data folder.
@@ -98,7 +101,7 @@ extension SearchModel {
     /// is copied; `id` renames it. It is checked against `parity.json` when the folder has one. An id
     /// already installed is refused unless `replace`: its vectors in the index at `index` belong to the
     /// old files, so they are dropped with the swap.
-    public static func add(
+    @_spi(PoolCLI) public static func add(
         folder: URL, id: String?, replace: Bool = false, index: URL = PhotoStore.defaultURL,
         freshQuery: @Sendable (ComputeUnits, URL) async throws(PoolError) -> Double,
         progress: @escaping @Sendable (String) -> Void,
@@ -191,13 +194,13 @@ extension SearchModel {
     }
 
     /// Re-runs the install's check of tokenizer and preprocessing against the original model.
-    public func selfCheck() async throws(PoolError) -> ConvertedModel.SelfCheck {
+    package func selfCheck() async throws(PoolError) -> ConvertedModel.SelfCheck {
         guard runsFromFiles else { throw .query(.invalidArgument("Only models converted on this Mac have a check.")) }
         do throws(ModelError) { return try await ConvertedModel.installed(self).selfCheck() } catch { throw PoolError(error) }
     }
 
     /// Measures this Mac's engines for the model again, for example after a macOS update.
-    public func calibrate(
+    package func calibrate(
         freshQuery: @Sendable (ComputeUnits) async throws(PoolError) -> Double, progress: @Sendable (String) -> Void,
     ) async throws(PoolError) -> ConvertedModel.Engines {
         guard runsFromFiles else { throw .query(.invalidArgument("Only models converted on this Mac are calibrated.")) }
@@ -221,7 +224,7 @@ extension SearchModel {
     /// Deletes the model's vectors in the index at `index`, then its files: files left behind by a
     /// failed delete are a model not indexed yet, vectors left behind would outlive their files.
     /// Waits out a running index pass, which would otherwise write vectors back between the two.
-    public func uninstall(index: URL = PhotoStore.defaultURL, onWait: (Int32) -> Void = { _ in }) async throws(PoolError) {
+    @_spi(PoolCLI) public func uninstall(index: URL = PhotoStore.defaultURL, onWait: (Int32) -> Void = { _ in }) async throws(PoolError) {
         guard !isBuiltIn else { throw .query(.invalidArgument("The default model can't be removed.")) }
         let lock = try await fromIndex { () async throws(PoolIndex.IndexError) in try await IndexLock.acquire(for: index, waiting: true, onWait: onWait) }
         let store = try fromIndex { () throws(PoolIndex.IndexError) in try PhotoStore(url: index, signature: signature) }

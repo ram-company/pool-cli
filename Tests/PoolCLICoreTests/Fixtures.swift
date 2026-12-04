@@ -1,12 +1,13 @@
 import CoreGraphics
 import Foundation
-@testable import PoolCLICore
+@_spi(PoolCLI) @testable import PoolCLICore
 import Testing
+@_spi(PoolCLI) import PoolIndexSQLite
 
 func record(_ id: String, source: String = "a", date: Date? = Date(timeIntervalSince1970: 1_000)) -> PhotoRecord {
     PhotoRecord(
         id: id, source: source, contentSignature: "1", creationDate: date, modificationDate: date, location: nil,
-        kind: .photo, isScreenshot: false, isFavorite: false, pixelWidth: 10, pixelHeight: 10, duration: 0,
+        kind: .photo, isScreenshot: false, isFavorite: false, pixelWidth: 10, pixelHeight: 10, duration: .zero,
     )
 }
 

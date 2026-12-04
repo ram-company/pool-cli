@@ -2,7 +2,7 @@ import CoreGraphics
 import Foundation
 import ImageIO
 import Synchronization
-@testable import PoolCLICore
+@_spi(PoolCLI) @testable import PoolCLICore
 import Testing
 
 @Suite(.hermetic) struct ExportTests {

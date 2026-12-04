@@ -1,5 +1,6 @@
 import Foundation
 public import PoolCLICore
+@_spi(PoolCLI) import PoolPeople
 
 /// The review of unnamed groups as a state machine: keys in, what to show out. It decides nothing
 /// about people itself. Every answer is one `PeopleDesk` call and one save, so quitting at any point

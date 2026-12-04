@@ -1,7 +1,7 @@
 import Foundation
-@testable import PoolCLICore
+@_spi(PoolCLI) @testable import PoolCLICore
 import PoolFacesTesting
-import PoolPeopleTesting
+@_spi(PoolCLI) import PoolPeopleTesting
 import Synchronization
 import Testing
 
@@ -208,8 +208,8 @@ import Testing
 
         query.people = ["anna"]
         let resolved = try world.store.resolved(query)
-        #expect(resolved.personRows?.map(\.count) == [12])
-        #expect(resolved.personFaces?.count == 12)
+        #expect(resolved.resolution.personRows?.map(\.count) == [12])
+        #expect(resolved.resolution.personFaces?.count == 12)
         let shown = try world.store.membership(ids: ["photo-1-0", "photo-2-0"])
         #expect(Output.json(shown["photo-1-0"]) == #"{"albums":[],"described":false,"hasText":false,"people":[{"id":"p1","name":"Anna"}]}"#)
         #expect(shown["photo-2-0"]?.people == [])
@@ -617,8 +617,6 @@ import Testing
         #expect(try !world.store.events(query, limit: 10).events.isEmpty)
         query.people = ["Anna"]
         #expect(try world.store.events(query, limit: 10).events.isEmpty)
-        query.personRows = []
-        #expect(try world.store.events(query, limit: 10).events.isEmpty)
     }
 
     @Test func aPhotoPhotosListsWithoutAFaceOfOursCanStillBeTakenFromAPerson() throws {
@@ -630,7 +628,7 @@ import Testing
         #expect(try world.current().person(matching: "me")?.photoRows.count == 1)
         var query = PhotoQuery()
         query.people = ["me"]
-        #expect(try world.store.resolved(query).personRows?.first?.count == 1)
+        #expect(try world.store.resolved(query).resolution.personRows?.first?.count == 1)
     }
 
     @Test func aPoorFaceIsStoredButShapesNoGroup() throws {

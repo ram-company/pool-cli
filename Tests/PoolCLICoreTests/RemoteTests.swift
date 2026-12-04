@@ -1,7 +1,8 @@
 import CoreGraphics
 import Foundation
-@testable import PoolCLICore
+@_spi(PoolCLI) @testable import PoolCLICore
 import Testing
+@_spi(PoolCLI) import PoolIndexSQLite
 
 @Suite(.hermetic) struct HTTPTests {
     @Test func aRateLimitIsRetriedAfterTheTimeTheProviderAsks() async throws {
@@ -192,6 +193,32 @@ extension HTTPTests {
         query.allowPartial = true
         query.limit = 10
         #expect(try await search.results(for: query).matches.map(\.photo.id) == ["img", "ticket", "receipt", "menu"])
+    }
+
+    @Test func aPlainSearchRanksByWordsOnlyOnceTextWasReadInAPhoto() async throws {
+        let (store, search, cleanup) = try hybridSearch("plain")
+        defer { cleanup() }
+        _ = try store.sync([record("img"), record("receipt"), record("ticket")], source: "a")
+        let rows = Dictionary(uniqueKeysWithValues: try store.pendingText(PhotoQuery(), after: 0, limit: 10).map { ($0.record.id, $0.rowID) })
+        let vectors: [String: [Float]] = ["img": [1, 0], "receipt": [0.8, 0.6], "ticket": [0.6, 0.8]]
+        try store.saveEmbeddings(try vectors.map { (try #require(rows[$0.key]), $0.value) }, failures: [])
+        var query = PhotoQuery()
+        query.texts = ["x7q9 booking"]
+        query.allowPartial = true
+        query.limit = 10
+        #expect(try !search.rankedByWordsWhenRead(query).hybrid)
+
+        try store.saveText([(try #require(rows["receipt"]), "lunch receipt"), (try #require(rows["ticket"]), "booking code x7q9")])
+        let plain = try search.rankedByWordsWhenRead(query)
+        #expect(plain.hybrid)
+        #expect(try await search.results(for: plain).matches.map(\.photo.id) == ["img", "ticket", "receipt"])
+        #expect(try await search.results(for: query).matches.map(\.photo.id) == ["img", "receipt", "ticket"])
+        // Nothing to rank by words: a date order, or no search text.
+        query.sort = .newest
+        #expect(try !search.rankedByWordsWhenRead(query).hybrid)
+        var listing = PhotoQuery()
+        listing.kinds = [.photo]
+        #expect(try !search.rankedByWordsWhenRead(listing).hybrid)
     }
 
     @Test func hybridPagesNeitherRepeatNorSkipAPhotoPastTheFusionPool() async throws {

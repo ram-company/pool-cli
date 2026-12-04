@@ -1,6 +1,6 @@
 import ArgumentParser
 import Foundation
-import PoolCLICore
+@_spi(PoolCLI) import PoolCLICore
 
 struct EventsCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
@@ -22,11 +22,9 @@ struct EventsCommand: AsyncParsableCommand {
             query = try store.resolved(query)
             let (events, totalCount) = try fromIndex { () throws(IndexError) in try store.events(query, limit: query.limit, offset: query.offset) }
             let coverage = try fromIndex { () throws(IndexError) in try store.filterCoverage(for: query, listing: .events) }
-            var next = events.first.map { [Next("pool search --event \($0.id) --limit 50", why: "Every photo from the first event listed.")] } ?? []
-            if query.offset + events.count < totalCount {
-                next.append(Next(Argv.rerun(setting: "--offset", to: "\(query.offset + events.count)"), why: "The next page of \(totalCount) events."))
-            }
-            printList("pool.events/1", events, totalCount: totalCount, extra: Resolved(query, coverage: coverage), next: next, format: format, id: { "\($0.id)" }) {
+            let next = events.first.map { [Next("pool search --event \($0.id) --limit 50", why: "Every photo from the first event listed.")] } ?? []
+            let more = Next.page(offset: query.offset, shown: events.count, of: totalCount, "events")
+            printList("pool.events/1", events, totalCount: totalCount, extra: Resolved(query, coverage: coverage), next: next, more: more, format: format, id: { "\($0.id)" }) {
                 let formatter = DateFormatter()
                 formatter.dateFormat = "yyyy-MM-dd HH:mm"
                 for event in events {
@@ -34,7 +32,7 @@ struct EventsCommand: AsyncParsableCommand {
                     let place: String = event.place.map(Output.terminalSafe) ?? coordinates
                     print("\(event.id)  \(formatter.string(from: event.start))  \(String(event.count).padding(toLength: 5, withPad: " ", startingAt: 0)) \(place)")
                 }
-                printResolved(query.resolvedPlaces)
+                printResolved(query.resolution.resolvedPlaces)
                 printCoverage(coverage)
             }
         }
@@ -47,8 +45,8 @@ struct PlacesCommand: AsyncParsableCommand {
         abstract: "Search by place name: install the place data, and list where photos were taken.",
         discussion: """
             Place names and outlines are optional and install only when asked: `pool places install` downloads them once \
-            (about \(Places.megabytes) MB) and gives every indexed photo its place in seconds. After that `--place Tbilisi`, \
-            `--place Тбилиси` and `--place Kadıköy` filter by the place's real outline, in any language, offline.
+            (about \(Places.megabytes) MB) and gives every indexed photo its place in seconds. After that `--place Tbilisi` and \
+            `--place Тбилиси` return the photos `pool places` lists under that place, in any language, offline, and a name nothing is filed under (a district such as `--place Kadıköy`, or a town with no photo filed under it yet) filters by its real outline.
             """,
         subcommands: [List.self, Install.self],
         defaultSubcommand: List.self,
@@ -110,18 +108,13 @@ struct PlacesCommand: AsyncParsableCommand {
         let coverage = try fromIndex { () throws(IndexError) in try store.filterCoverage(for: query, listing: .places) }
         // The full line: a bare name can belong to several places.
         func line(_ place: PhotoStore.PlaceSummary) -> String { [place.name, place.region, place.country].compactMap(\.self).joined(separator: ", ") }
-        var next = [Next]()
-        if let place = places.first {
-            next.append(Next("pool search --place=\(Argv.quoted(line(place))) --limit 20", why: "Photos taken there; add text to search inside them."))
-        }
-        if query.offset + places.count < totalCount {
-            next.append(Next(Argv.rerun(setting: "--offset", to: "\(query.offset + places.count)"), why: "The next page of \(totalCount) places."))
-        }
-        printList("pool.places/1", places, totalCount: totalCount, extra: Resolved(query, coverage: coverage), next: next, format: format, id: line) {
+        let next = places.first.map { [Next("pool search --place=\(Argv.quoted(line($0))) --limit 20", why: "Photos taken there; add text to search inside them.")] } ?? []
+        let more = Next.page(offset: query.offset, shown: places.count, of: totalCount, "places")
+        printList("pool.places/1", places, totalCount: totalCount, extra: Resolved(query, coverage: coverage), next: next, more: more, format: format, id: line) {
             for place in places {
                 print("\(String(place.count).padding(toLength: 7, withPad: " ", startingAt: 0))\(Output.terminalSafe(line(place)))")
             }
-            printResolved(query.resolvedPlaces)
+            printResolved(query.resolution.resolvedPlaces)
             printCoverage(coverage)
         }
     }

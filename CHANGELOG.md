@@ -2,6 +2,24 @@
 
 Each release of `pool` has a section here, newest first. A release's notes on GitHub are its section, the lines under `## <version>`.
 
+## 0.2.0
+
+- Contract change: once `pool index --read-text` has read text in any photo, `pool search` with text ranks by the words in the photos and the image together, as `--hybrid` does; before, it ranked by the image alone unless `--hybrid` was given. Photos with read text then carry `fusion` and are ordered by it, `score` stays the image's similarity, so scores are no longer in order, and `data.filterCoverage` says how many photos are still unread. The new `--no-hybrid` ranks by the image alone, for callers who compare scores or search for a kind of screen. `--hybrid` stays, and ranks by words before any text was read too. An index without read text, and `pool similar`, rank as before.
+- `pool service` now pauses its passes in Low Power Mode and when the Mac is hot; a later pass goes on from where it stopped. `pool config set service.power` chooses `pause-on-low-power` (the default), `only-while-charging` or `always`; a `pool index` you run yourself ignores it. A pass the setting stopped says why in `paused` of `pool.index/1`, a field that is left out otherwise.
+- Contract change: `pool show` with some ids the index does not hold shows the others, lists the unknown ones in `data.missing` and counts them on stderr. It fails with `not_found` only when it holds none of them; before, one unknown id failed the whole batch.
+- Contract change: an `--offset` out of range is `query.offset_out_of_range`, beside `query.limit_out_of_range`; before, it was `query.invalid_argument`. Both say the bounds and the number given, and every listing's `--help` gives the bounds: `--limit` 1 to 10000, `--offset` 0 to 100000. `--limit -5` is now a number out of range instead of "Missing value".
+- Every command that takes photo ids reads them from stdin, one a line, when given `-`: `pool search … --format ids | pool show -`. Ids with spaces, such as a folder photo's path, pass whole.
+- A listing printed as a table, or with `--format ids` or `ndjson`, says on stderr when it left items out: a table ends with how many it showed of how many, and every text format prints the `next:` command for the next page. Search with `ids` or `ndjson` does the same. stdout is unchanged. `pool changes` with nothing to list says so.
+- Every error code carries a `hint`, as the guide promised; `io`, `config.invalid`, `storage`, `cancelled` and a few others had none.
+- `pool doctor` calls an empty index a warning and offers `pool index`, and names photos no pass could read with `pool index --retry-failures`.
+- A face model of your choosing: name a program that speaks `pool-faces/1` under `faceModels` in pool's settings file, then `pool people models install <id> --accept-license` and `pool index --people --face-model <id>`. pool runs the program once per pass and hands it each photo as a picture, never Photos itself; the program sees your photos. Its errors are `people.connector_missing`, `people.connector_failed`, `people.connector_timed_out` and `people.license_not_accepted`. A face model no longer needs a copy of pool built with it.
+- `pool` alone in a terminal shows a welcome screen: Pool's wordmark on the water, what pool does and the first three commands. Piped or redirected, it prints the help as before, the same as `pool --help`. It follows `NO_COLOR`, keeps to the terminal's own background and fits narrow windows.
+- `pool --help` and the guide say how to try pool on a folder of its own with `POOL_DATA` and `POOL_CONFIG`, and `pool sources add --help` says Photos joins only an index with no source yet.
+- An empty search names what could find more: the job a `--words`, `--creator`, `--hybrid` or `--alone` filter waits on, and the same search without a `--min-score` that left nothing.
+- `pool keys remove` says when there was no key to remove. `pool people review` is marked in `pool commands --summary` as a command that needs the person.
+- `--from 2024/06/15` is refused like any other date that is not YYYY-MM-DD, `--from` after `--to` no longer reads as an invalid date, and a change on a folder's photo says pool only reads folders.
+- The guide's speed figures are the measured ones, and it says what an outline-only place name and a shared album title return, and to always give `pool sheet` an `--out`.
+
 ## 0.1.3
 
 - A search result carries what pool knows to check it without `pool show`: its category, traits, keywords, whether it has text, and with `--words` or `--hybrid` the piece of text that matched.

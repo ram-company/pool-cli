@@ -1,6 +1,7 @@
 import Foundation
-@testable import PoolCLICore
+@_spi(PoolCLI) @testable import PoolCLICore
 import Testing
+@_spi(PoolCLI) import PoolCategoriesHead
 
 @Suite(.hermetic) struct StoreTests {
     let store: PhotoStore
@@ -139,7 +140,7 @@ import Testing
         func resolved(_ names: Set<String>) throws -> [ResolvedPlace] {
             var query = PhotoQuery()
             query.places = names
-            return try store.resolved(query).resolvedPlaces
+            return try store.resolved(query).resolution.resolvedPlaces
         }
         // The name as the list prints it is what was asked: nothing to say.
         #expect(try resolved(["Tbilisi"]).isEmpty && resolved(["tbilisi"]).isEmpty)
@@ -198,71 +199,60 @@ import Testing
         query.excludeScreenshots = true
         #expect(throws: QueryError.conflict(.screenshotsExcluded)) { try query.requireNoConflicts() }
         query = PhotoQuery()
-        query.minimumDuration = 10
-        query.maximumDuration = 5
+        query.minimumDuration = .seconds(10)
+        query.maximumDuration = .seconds(5)
         #expect(throws: QueryError.conflict(.durationsCrossed)) { try query.requireNoConflicts() }
         // A search checks them too, whatever built the query.
         let search = Search(store: store, embedding: EmbeddingService(model: .siglip2))
         await #expect(throws: PoolError.self) { try await search.results(for: query) }
-        query.maximumDuration = 10
+        query.maximumDuration = .seconds(10)
         query.kinds = [.video]
         query.excludeScreenshots = true
         try query.requireNoConflicts()
     }
 
-    @Test func aPlaceNameMeansItsOutlineOnlyWhenTheOutlineHoldsMostPhotosFiledUnderIt() throws {
-        var photos = [record("in 1"), record("in 2"), record("out")]
+    @Test func aPlaceNameTheListFilesPhotosUnderMeansThosePhotosEvenWhenItsOutlineHoldsMore() async throws {
+        var photos = [record("town 1"), record("town 2"), record("village")]
         photos[0].location = Coordinate(latitude: 41.05, longitude: 44.05)
         photos[1].location = Coordinate(latitude: 41.06, longitude: 44.06)
-        photos[2].location = Coordinate(latitude: 41.50, longitude: 44.50)
+        photos[2].location = Coordinate(latitude: 41.10, longitude: 44.10)
         _ = try store.sync(photos, source: "a")
-        let town = PlacesTests.place(7, "Town", population: 50_000, 41.05, 44.05, names: [])
-        try store.savePlaces(try store.unplacedPhotos().map { ($0.rowID, town) })
-        func square(around latitude: Double) -> [Area] {
-            [Area(shape: .polygon([
-                Coordinate(latitude: latitude - 0.1, longitude: 43.95), Coordinate(latitude: latitude - 0.1, longitude: 44.15),
-                Coordinate(latitude: latitude + 0.1, longitude: 44.15), Coordinate(latitude: latitude + 0.1, longitude: 43.95),
-            ]))]
-        }
+        let town = PlacesTests.place(7, "Town", population: 50_000, 41.05, 44.05)
+        let village = PlacesTests.place(8, "Village", population: 600, 41.10, 44.10)
+        try store.savePlaces(try store.unplacedPhotos().map { ($0.rowID, $0.location.latitude < 41.08 ? town : village) })
+        #expect(try store.places(PhotoQuery(), limit: 10).places.map { "\($0.name):\($0.count)" } == ["Town:2", "Village:1"])
 
+        // The town's outline is its municipality, which holds the village too.
         var query = PhotoQuery()
-        query.placeCandidates = ["Town": [square(around: 41.05)]]
-        var settled = try store.resolved(query)
-        #expect(settled.placeAreas.count == 1 && settled.places.isEmpty && settled.placeCandidates.isEmpty)
-
-        // The same name's outline somewhere else holds one of the three: the name is what the list means.
-        query.placeCandidates = ["Town": [square(around: 41.50)]]
-        settled = try store.resolved(query)
-        #expect(settled.placeAreas.isEmpty && settled.places == ["Town"])
-
-        // Nothing is filed under a district's name, so only its outline can answer.
-        query.placeCandidates = ["Old District": [square(around: 41.05)]]
-        settled = try store.resolved(query)
-        #expect(settled.placeAreas.count == 1 && settled.places.isEmpty)
+        query.limit = 10
+        query.placeCandidates = ["Town": [[Area(shape: .polygon([
+            Coordinate(latitude: 40.95, longitude: 43.95), Coordinate(latitude: 40.95, longitude: 44.15),
+            Coordinate(latitude: 41.15, longitude: 44.15), Coordinate(latitude: 41.15, longitude: 43.95),
+        ]))]]]
+        let search = Search(store: store, embedding: EmbeddingService(model: .siglip2))
+        let results = try await search.results(for: query)
+        #expect(results.totalCount == 2)
+        #expect(results.resolvedFilters == [ResolvedFilter(filter: .place, asked: "Town", means: ["Town, Tbilisi, Georgia"])])
     }
 
-    @Test func aNameTakenForItsOutlineReportsOnlyThePlacesInsideIt() throws {
-        var photos = [record("in 1"), record("in 2"), record("namesake")]
-        photos[0].location = Coordinate(latitude: 41.05, longitude: 44.05)
-        photos[1].location = Coordinate(latitude: 41.06, longitude: 44.06)
-        photos[2].location = Coordinate(latitude: 39.8, longitude: -89.6)
-        _ = try store.sync(photos, source: "a")
-        let rows = try store.photoRows(ids: photos.map(\.id))
-        let here = PlacesTests.place(1, "Springfield", population: 50_000, 41.05, 44.05)
-        var there = PlacesTests.place(2, "Springfield", population: 114_000, 39.8, -89.6)
-        there.region = "Illinois"
-        there.country = "United States"
-        try store.savePlaces([
-            (try #require(rows["in 1"]), here), (try #require(rows["in 2"]), here), (try #require(rows["namesake"]), there),
-        ])
+    @Test func aNameNothingIsFiledUnderMeansItsOutlineAndSaysSo() throws {
+        var photo = record("in the district")
+        photo.location = Coordinate(latitude: 41.05, longitude: 44.05)
+        _ = try store.sync([photo], source: "a")
+        let row = try #require(try store.unplacedPhotos().first).rowID
+        // The district once held the photo, so its row and other names stay in the index after the photo moved on.
+        try store.savePlaces([(row, PlacesTests.place(8, "Old District", population: 9_000, 41.05, 44.05, names: ["Eski"]))])
+        try store.savePlaces([(row, PlacesTests.place(7, "Town", population: 50_000, 41.05, 44.05))])
         var query = PhotoQuery()
-        query.placeCandidates = ["Springfield": [[Area(shape: .polygon([
+        query.placeCandidates = ["Eski": [[Area(shape: .polygon([
             Coordinate(latitude: 40.95, longitude: 43.95), Coordinate(latitude: 40.95, longitude: 44.15),
             Coordinate(latitude: 41.15, longitude: 44.15), Coordinate(latitude: 41.15, longitude: 43.95),
         ]))]]]
         let settled = try store.resolved(query)
-        #expect(settled.placeAreas.count == 1)
-        #expect(settled.resolvedFilters == [ResolvedFilter(filter: .place, asked: "Springfield", means: ["Springfield, Tbilisi, Georgia"])])
+        #expect(settled.resolution.placeAreas.count == 1 && settled.places.isEmpty && settled.placeCandidates.isEmpty)
+        #expect(settled.resolution.resolvedFilters == [ResolvedFilter(filter: .place, asked: "Eski", means: ["Eski"], outline: true)])
+        // Only the outline answered, so nothing reports the stale place it no longer means.
+        #expect(settled.resolution.resolvedPlaces.isEmpty)
     }
 
     @Test func aNamedPlaceAndAnOutlinedOneAreAlternatives() async throws {
@@ -485,7 +475,7 @@ import Testing
         query.kinds = [.photo]
         query.offset = -1
         let search = Search(store: store, embedding: EmbeddingService(model: .siglip2))
-        await #expect(throws: PoolError.query(.invalidArgument("--offset must be between 0 and 100000"))) {
+        await #expect(throws: PoolError.query(.offsetOutOfRange(-1))) {
             try await search.results(for: query)
         }
     }

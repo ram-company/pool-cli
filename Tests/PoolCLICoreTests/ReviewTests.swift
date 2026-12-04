@@ -1,9 +1,9 @@
 import CoreGraphics
 import Foundation
 import Synchronization
-@testable import PoolCLICore
+@_spi(PoolCLI) @testable import PoolCLICore
 import PoolFacesTesting
-import PoolPeopleTesting
+@_spi(PoolCLI) import PoolPeopleTesting
 @testable import PoolTerminalUI
 import Testing
 

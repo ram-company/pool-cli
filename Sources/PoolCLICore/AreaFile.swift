@@ -1,4 +1,5 @@
 public import Foundation
+@_spi(PoolCLI) import PoolSearch
 
 /// GeoJSON points and polygons, or CSV `lat,lon[,name]`.
 public enum AreaFile: Sendable {
@@ -6,7 +7,7 @@ public enum AreaFile: Sendable {
         try collection(url, defaultRadius: defaultRadius).areas
     }
 
-    public static func collection(_ url: URL, defaultRadius: Double) throws(QueryError) -> AreaCollection {
+    @_spi(PoolCLI) public static func collection(_ url: URL, defaultRadius: Double) throws(QueryError) -> AreaCollection {
         let data: Data
         do {
             data = try Data(contentsOf: url)

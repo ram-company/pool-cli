@@ -1,6 +1,6 @@
 import Foundation
-@testable import PoolCLICore
-import PoolModelsTesting
+@_spi(PoolCLI) @testable import PoolCLICore
+@_spi(PoolCLI) import PoolModelsTesting
 import Testing
 
 /// What the model list says about each of pool's own models stays as it was.

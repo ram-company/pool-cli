@@ -1,4 +1,6 @@
 import Foundation
+@_spi(PoolCLI) import PoolIndexSQLite
+@_spi(PoolCLI) import PoolFaces
 
 /// How well a grouping agrees with faces whose person is already known (people named in Photos).
 /// It prints counts and scores only: never a name, a photo or a face.
@@ -72,7 +74,7 @@ public enum PeopleScore: Sendable {
     public struct Run: Sendable, Hashable, Codable {
         public var source: String
         public var options: FaceGrouping.Options
-        public var gate: FaceGate
+        @_spi(PoolCLI) public var gate: FaceGate
         public var faces: Int
         public var eligible: Int
         public var groups: Int
@@ -81,7 +83,7 @@ public enum PeopleScore: Sendable {
     }
 
     /// Who each labelled face is, by `truth`.
-    public static func labels(store: PhotoStore, faces: [FaceRecord], gate: FaceGate, truth: Truth) throws(PoolError) -> [Int64: String] {
+    @_spi(PoolCLI) public static func labels(store: PhotoStore, faces: [FaceRecord], gate: FaceGate, truth: Truth) throws(PoolError) -> [Int64: String] {
         switch truth {
         case .faces:
             var byPhoto = [Int64: [FaceRecord]]()
@@ -105,10 +107,12 @@ public enum PeopleScore: Sendable {
 
     /// Groups the index's faces of `source` in memory with each setting and scores each grouping.
     /// Nothing is stored, and what the person said is left out: this measures the grouping alone.
-    public static func runs(
+    @_spi(PoolCLI) public static func runs(
         store: PhotoStore, source: String?, settings: [FaceGrouping.Options], gate: FaceGate, truth: Truth,
     ) throws(PoolError) -> [Run] {
-        guard let found = try fromIndex({ () throws(IndexError) in try store.faceSource(among: source.map { [$0] } ?? FaceEmbedders.sources) }) else { throw .people(.notIndexed) }
+        let among: [String]
+        if let source { among = [source] } else { among = try FaceEmbedders.sources() }
+        guard let found = try fromIndex({ () throws(IndexError) in try store.faceSource(among: among) }) else { throw .people(.notIndexed) }
         let faces = try fromIndex { () throws(IndexError) in try store.faces(source: found.source, revision: found.revision) }
         let eligible = Set(faces.filter(gate.admits).map(\.id))
         let joining = Set(faces.filter { gate.mayJoin($0) && !eligible.contains($0.id) }.map(\.id))

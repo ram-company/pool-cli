@@ -1,6 +1,6 @@
 import ArgumentParser
 import Foundation
-import PoolCLICore
+@_spi(PoolCLI) import PoolCLICore
 
 /// What every command that changes a library takes.
 struct ChangeOptions: ParsableArguments {
@@ -27,6 +27,7 @@ func runChange(_ action: LibraryDesk.Action, photos ids: [String] = [], _ change
     let format = change.output.resolved
     try await runCommand(format: format) { () throws(PoolError) in
         guard change.wait > 0 else { throw .query(.invalidArgument("--wait takes a number of seconds above 0.")) }
+        let ids = try Argv.photoIDs(ids)
         let (store, _) = try makeStore()
         let desk = LibraryDesk(store: store, patience: .seconds(change.wait)) { id throws(PoolError) in
             do throws(SourceError) {
@@ -60,10 +61,10 @@ struct ChangesCommand: AsyncParsableCommand {
 
     @OptionGroup var list: ListWord
 
-    @Option(help: ArgumentHelp("How many to print.", valueName: "n"))
+    @Option(parsing: .unconditional, help: ArgumentHelp("How many to print, \(PageOptions.limitHelp).", valueName: "n"))
     var limit = 20
 
-    @Option(help: ArgumentHelp("Skip this many.", valueName: "n"))
+    @Option(parsing: .unconditional, help: ArgumentHelp(PageOptions.offsetHelp, valueName: "n"))
     var offset = 0
 
     @OptionGroup var output: OutputOptions
@@ -72,14 +73,13 @@ struct ChangesCommand: AsyncParsableCommand {
         let format = output.resolved
         try await runCommand(format: format) { [list, limit, offset] () throws(PoolError) in
             try list.check("pool changes")
-            guard limit > 0 else { throw .query(.limitOutOfRange(limit)) }
-            guard offset >= 0 else { throw .query(.invalidArgument("--offset is a count of changes to skip, 0 or more")) }
+            try Paging.check(limit: limit, offset: offset)
             let all = try ChangeLog().entries()
             let shown = Array(all.reversed().dropFirst(offset).prefix(limit))
             let stamp = ISO8601DateFormatter()
-            let next = offset + shown.count < all.count
-                ? [Next(Argv.rerun(setting: "--offset", to: "\(offset + shown.count)"), why: "The next page of \(all.count) changes.")] : []
-            printList("pool.changes/1", shown, totalCount: all.count, next: next, format: format, id: { stamp.string(from: $0.date) }) {
+            let more = Next.page(offset: offset, shown: shown.count, of: all.count, "changes")
+            printList("pool.changes/1", shown, totalCount: all.count, more: more, format: format, id: { stamp.string(from: $0.date) }) {
+                if all.isEmpty { printError("pool has changed nothing in the library yet.\n") }
                 for entry in shown {
                     print("\(stamp.string(from: entry.date))  \(entry.state.rawValue)  \(entry.change)  \(Output.terminalSafe(entry.message))")
                     for command in entry.undo { print("    undo: \(Output.terminalSafe(command))") }
@@ -96,7 +96,7 @@ struct DeleteCommand: AsyncParsableCommand, NeedsAgreement {
         discussion: "The photos go to Photos' Recently Deleted, where the person can recover them for about 30 days; with iCloud Photos they go from every device. --yes is the person's agreement. macOS then asks them once more at the Mac: pool waits for that answer and cannot give it.",
     )
 
-    @Argument(help: "Photo ids, as `pool search --format ids` prints them.") var ids: [String]
+    @Argument(help: ArgumentHelp("Photo ids, as `pool search --format ids` prints them, or `-` to read them from stdin, one a line.", valueName: "ids")) var ids: [String]
     @OptionGroup var agreement: AgreementOptions
     @OptionGroup var change: ChangeOptions
 
@@ -106,7 +106,7 @@ struct DeleteCommand: AsyncParsableCommand, NeedsAgreement {
 struct FavoriteCommand: AsyncParsableCommand, Writes {
     static let configuration = CommandConfiguration(commandName: "favorite", abstract: "Mark photos as favourites in the library.")
 
-    @Argument(help: "Photo ids.") var ids: [String]
+    @Argument(help: ArgumentHelp("Photo ids, or `-` to read them from stdin, one a line.", valueName: "ids")) var ids: [String]
     @OptionGroup var change: ChangeOptions
 
     func run() async throws { try await runChange(.favorite, photos: ids, change) }
@@ -115,7 +115,7 @@ struct FavoriteCommand: AsyncParsableCommand, Writes {
 struct UnfavoriteCommand: AsyncParsableCommand, Writes {
     static let configuration = CommandConfiguration(commandName: "unfavorite", abstract: "Take photos out of the library's favourites.")
 
-    @Argument(help: "Photo ids.") var ids: [String]
+    @Argument(help: ArgumentHelp("Photo ids, or `-` to read them from stdin, one a line.", valueName: "ids")) var ids: [String]
     @OptionGroup var change: ChangeOptions
 
     func run() async throws { try await runChange(.unfavorite, photos: ids, change) }
@@ -128,7 +128,7 @@ struct HideCommand: AsyncParsableCommand, NeedsAgreement {
         discussion: "Nothing is deleted, but pool cannot show a hidden photo again: Photos stops showing it to pool, so only the person can, in Photos' Hidden album. --yes is the person's agreement, and macOS then asks them once more at the Mac.",
     )
 
-    @Argument(help: "Photo ids.") var ids: [String]
+    @Argument(help: ArgumentHelp("Photo ids, or `-` to read them from stdin, one a line.", valueName: "ids")) var ids: [String]
     @OptionGroup var agreement: AgreementOptions
     @OptionGroup var change: ChangeOptions
 
@@ -140,7 +140,7 @@ extension AlbumsCommand {
         static let configuration = CommandConfiguration(abstract: "Make a new album in Photos, with photos in it or empty.")
 
         @Argument(help: "The album's title.") var title: String
-        @Argument(help: "Photo ids to put in it.") var ids: [String] = []
+        @Argument(help: ArgumentHelp("Photo ids to put in it, or `-` to read them from stdin, one a line.", valueName: "ids")) var ids: [String] = []
         @OptionGroup var change: ChangeOptions
 
         func run() async throws { try await runChange(.createAlbum(title: title), photos: ids, change) }
@@ -173,7 +173,7 @@ extension AlbumsCommand {
         static let configuration = CommandConfiguration(abstract: "Put photos into an album.")
 
         @Argument(help: "The album, by title or id.") var album: String
-        @Argument(help: "Photo ids.") var ids: [String]
+        @Argument(help: ArgumentHelp("Photo ids, or `-` to read them from stdin, one a line.", valueName: "ids")) var ids: [String]
         @OptionGroup var change: ChangeOptions
 
         func run() async throws { try await runChange(.addToAlbum(album), photos: ids, change) }
@@ -183,7 +183,7 @@ extension AlbumsCommand {
         static let configuration = CommandConfiguration(abstract: "Take photos out of an album; they stay in the library.")
 
         @Argument(help: "The album, by title or id.") var album: String
-        @Argument(help: "Photo ids.") var ids: [String]
+        @Argument(help: ArgumentHelp("Photo ids, or `-` to read them from stdin, one a line.", valueName: "ids")) var ids: [String]
         @OptionGroup var change: ChangeOptions
 
         func run() async throws { try await runChange(.removeFromAlbum(album), photos: ids, change) }
@@ -194,7 +194,7 @@ extension AlbumsCommand {
 
         @Argument(help: "The album they leave, by title or id.") var from: String
         @Argument(help: "The album they go into, by title or id.") var to: String
-        @Argument(help: "Photo ids.") var ids: [String]
+        @Argument(help: ArgumentHelp("Photo ids, or `-` to read them from stdin, one a line.", valueName: "ids")) var ids: [String]
         @OptionGroup var change: ChangeOptions
 
         func run() async throws { try await runChange(.moveBetweenAlbums(from: from, to: to), photos: ids, change) }

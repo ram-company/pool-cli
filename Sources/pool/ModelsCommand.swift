@@ -2,7 +2,9 @@ import ArgumentParser
 import AsyncAlgorithms
 import Darwin
 import Foundation
-import PoolCLICore
+@_spi(PoolCLI) import PoolCLICore
+@_spi(PoolCLI) import PoolModelsCoreML
+@_spi(PoolCLI) import PoolIndexSQLite
 
 struct ModelsCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
