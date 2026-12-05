@@ -2,6 +2,10 @@
 
 Each release of `pool` has a section here, newest first. A release's notes on GitHub are its section, the lines under `## <version>`.
 
+## 0.2.2
+
+- `pool` is now built, signed and released from this repository, `ram-company/pool-cli`; earlier releases were built in a private one. Nothing changes in what `pool` does: every command, its output, the settings and the index are the same as in 0.2.1.
+
 ## 0.2.1
 
 - `pool` now builds PoolKit and the platform package from their public sources, `ram-company/pool-kit` and `ram-company/pool-kit-spi`; 0.2.0 linked a prebuilt copy of both. Nothing changes in what `pool` does: every command, its output, the settings and the index are the same, and an index made by 0.2.0 is used as it is.
