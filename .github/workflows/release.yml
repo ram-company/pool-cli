@@ -1,6 +1,6 @@
 name: release
 
-# Builds, signs, notarizes and publishes the version main names, with its Homebrew cask. Started by hand, from main only.
+# Builds, signs, notarizes and publishes the version main names, with its Homebrew cask. Started by hand from main, once an admin has pushed the version's tag.
 on:
   workflow_dispatch:
 
@@ -24,7 +24,7 @@ jobs:
     runs-on: xcode-27
     timeout-minutes: 90
     permissions:
-      # Creates the release and its tag in this repository.
+      # Creates the release in this repository, on the tag an admin pushed.
       contents: write
     steps:
       - name: Checkout
@@ -52,6 +52,17 @@ jobs:
           # Fails early for a published release: people and the cask hold its checksum. Raise
           # CFBundleShortVersionString in Sources/pool/Info.plist for the next one.
           Release/release-state.sh "$GITHUB_REPOSITORY" "v$version"
+          # Only an admin may create a tag here, so this run cannot: the tag comes first, at the commit this run builds.
+          if tagged="$(gh api "repos/$GITHUB_REPOSITORY/commits/tags/v$version" --jq .sha 2>&1)"; then
+            if [[ "$tagged" != "$GITHUB_SHA" ]]; then
+              echo "::error::v$version is at $tagged, not at $GITHUB_SHA, which this run builds. A tag is never moved: raise the version."
+              exit 1
+            fi
+          else
+            echo "$tagged"
+            echo "::error::There is no tag v$version. An admin pushes it first: git push origin $GITHUB_SHA:refs/tags/v$version"
+            exit 1
+          fi
           Release/notes.sh CHANGELOG.md "$version" > "$RUNNER_TEMP/notes.md"
           for name in poolKitVersion platformRevision; do
             pinned="$(sed -nE "s/^let $name(: Version)? = \"([^\"]+)\"\$/\2/p" Package.swift)"
@@ -191,7 +202,7 @@ jobs:
           # Asked again here: the build took minutes, and a release may have been published meanwhile.
           state="$(Release/release-state.sh "$GITHUB_REPOSITORY" "v$version")"
           if [[ "$state" == "draft" ]]; then
-            # A draft from an earlier run holds another build's files. It has no tag yet: publishing creates it.
+            # A draft from an earlier run holds another build's files.
             gh release delete "v$version" --repo "$GITHUB_REPOSITORY" --yes
           fi
           notes="$RUNNER_TEMP/notes.md"
@@ -202,7 +213,7 @@ jobs:
             echo "Install: \`curl -fsSL https://github.com/$GITHUB_REPOSITORY/releases/download/v$version/install.sh | bash\`, or \`brew install ram-company/tap/pool\`. For a Mac with Apple silicon on macOS 26 or later. Signed by Random Access Memories Co. and notarized by Apple."
           } >> "$notes"
           gh release create "v$version" --repo "$GITHUB_REPOSITORY" \
-            --target "$GITHUB_SHA" \
+            --verify-tag \
             --title "pool $version" \
             --notes-file "$notes" \
             --latest \
