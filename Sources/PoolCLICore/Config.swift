@@ -279,6 +279,15 @@ struct PoolErrorSearchIndex: SearchIndex {
         } catch { throw Self.reported(error, visitor: thrown) }
     }
 
+    func scanOldestFirst(_ query: PhotoQuery, _ visit: (PhotoRecord, UnsafeBufferPointer<Float16>) throws -> Void) throws(PoolError) {
+        var thrown: (any Error)?
+        do throws(PoolIndex.IndexError) {
+            try store.scanOldestFirst(query) { record, vector in
+                do { try visit(record, vector) } catch { thrown = error; throw error }
+            }
+        } catch { throw Self.reported(error, visitor: thrown) }
+    }
+
     /// A scan whose visitor threw reports the visitor's own error, not the store's storage error.
     private static func reported(_ error: PoolIndex.IndexError, visitor: (any Error)?) -> PoolError {
         visitor.map(PoolError.wrap) ?? PoolError(error)

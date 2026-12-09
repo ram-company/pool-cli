@@ -303,6 +303,23 @@ The face pass over the 5,389 sample photos (files on this Mac, 7,579 faces), eac
 
 Handing the face's pixels to Core ML in place matters: building the input from a copied array first added 3 ms a face, four times SFace's own time.
 
+## Watch bars
+
+PoolKit's watch presets for SigLIP 2, measured on 8 December 2026 on the same Mac with `pool` 0.2.2 (the same export and signature as PoolKit). COCO val2017's 5,000 images, whose labels name every one of 80 kinds of object they show, were indexed as a folder in a data folder of their own. Every class was searched by its name as typed (`pool search "<class>" --no-hybrid --limit 10000 --format json`), which gives each image's cosine similarity. An image is a match for a class when COCO labels it with that class. Each preset is the lowest bar at which that share of matches, pooled over every class and image, is right:
+
+| Preset | Bar | Right matches | Matches found | Wrong matches per 1,000 images |
+|---|---|---|---|---|
+| `.strict` | 0.100 | 91.3% | 24.9% | 0.86 |
+| `.standard` | 0.085 | 79.8% | 37.7% | 3.5 |
+| `.loose` | 0.065 | 54.1% | 60.7% | 18.8 |
+
+What to take from it:
+
+- The bars before PoolKit 0.5.0 (0.16, 0.13, 0.10) almost never matched: at 0.16, 74 of the 80 classes found nothing, and at 0.13 a watch found 4.8% of the images it should.
+- "a photo of a <class>" found fewer matches than the class name alone at every preset.
+- The share of right matches depends on how common a subject is, 3.7% of COCO's images per class: a rarer subject has fewer right matches at the same bar. Wrong matches per 1,000 images transfer better to a library.
+- COCO is not a phone's library: it has no screenshots, receipts or documents.
+
 ## Measure it yourself
 
 The speed numbers can be repeated with `pool` alone, as below. The accuracy numbers were scored by scripts and datasets that are not part of this repository.

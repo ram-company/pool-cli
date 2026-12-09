@@ -672,14 +672,14 @@ import Testing
         #expect(try world.store.faceVectors(source: madeUpSource, revision: "1").ids.count == 30)
         // Grouping stays with the model it last used until a pass says otherwise.
         #expect(try world.store.groupingSource()?.source == madeUpSource)
-        #expect(try world.store.pendingFaces(PhotoQuery(), source: "sface", revision: "r1", after: 0, limit: 100).count == 29)
-        #expect(try world.store.pendingFaces(PhotoQuery(), source: madeUpSource, revision: "2", after: 0, limit: 100).count == 30)
+        #expect(try world.store.pendingFaces(PhotoQuery(), source: "sface", revision: "r1", after: nil, limit: 100).count == 29)
+        #expect(try world.store.pendingFaces(PhotoQuery(), source: madeUpSource, revision: "2", after: nil, limit: 100).count == 30)
 
         // An edited photo loses its faces and is read again.
         var edited = record("photo-1-0")
         edited.contentSignature = "2"
         _ = try world.store.sync(try world.store.allRecords().map { $0.id == edited.id ? edited : $0 }, source: "a")
         #expect(try world.store.faces(source: madeUpSource, revision: "1").count == 29)
-        #expect(try world.store.pendingFaces(PhotoQuery(), source: madeUpSource, revision: "1", after: 0, limit: 100).map(\.record.id) == ["photo-1-0"])
+        #expect(try world.store.pendingFaces(PhotoQuery(), source: madeUpSource, revision: "1", after: nil, limit: 100).map(\.record.id) == ["photo-1-0"])
     }
 }

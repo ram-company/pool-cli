@@ -189,7 +189,7 @@ struct IndexCommand: AsyncParsableCommand, Writes {
                         // Read again each pass, so `pool config set service.power` reaches a running service.
                         // The startup settings only when the file cannot be read now; unset means the default.
                         let policy = ((try? PoolSettings.load()) ?? config).service?.policy ?? .pauseOnLowPower
-                        passOptions.pause = policy.check(isBackgroundWake: true)
+                        passOptions.pause = policy.check(origin: .backgroundWake)
                     }
                     let summary = try await indexPass(indexer, sources: sources, options: passOptions)
                     // A folder that did not answer would hold every job's reads of its photos the same way.

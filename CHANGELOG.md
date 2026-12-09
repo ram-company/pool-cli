@@ -2,6 +2,12 @@
 
 Each release of `pool` has a section here, newest first. A release's notes on GitHub are its section, the lines under `## <version>`.
 
+## 0.2.3
+
+- `pool` is built on PoolKit 0.5.0. Nothing changes in its commands, their output, the settings or the index.
+- `pool index --people` reads faces from the newest photos first, so the people in recent photos come first.
+- The first download of the search model reports its bytes as they arrive.
+
 ## 0.2.2
 
 - `pool` is now built, signed and released from this repository, `ram-company/pool-cli`; earlier releases were built in a private one. Nothing changes in what `pool` does: every command, its output, the settings and the index are the same as in 0.2.1.
