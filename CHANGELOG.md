@@ -2,6 +2,11 @@
 
 Each release of `pool` has a section here, newest first. A release's notes on GitHub are its section, the lines under `## <version>`.
 
+## 0.2.4
+
+- `pool` is built on PoolKit 0.5.1. Nothing changes in its commands, their output, the settings or the index.
+- Faces are grouped into people again once, the next time `pool index --people` groups them: PoolKit 0.5.1 keeps apart the faces you said differ in a new way. The ids of groups nobody named, such as `g12`, can change then.
+
 ## 0.2.3
 
 - `pool` is built on PoolKit 0.5.0. Nothing changes in its commands, their output, the settings or the index.
