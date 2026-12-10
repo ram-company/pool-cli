@@ -2,6 +2,10 @@
 
 Each release of `pool` has a section here, newest first. A release's notes on GitHub are its section, the lines under `## <version>`.
 
+## 0.2.5
+
+- `pool` is built on PoolKit 0.5.2. Nothing changes in its commands, their output, the settings or the index.
+
 ## 0.2.4
 
 - `pool` is built on PoolKit 0.5.1. Nothing changes in its commands, their output, the settings or the index.
