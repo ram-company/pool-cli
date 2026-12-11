@@ -5,6 +5,7 @@ Each release of `pool` has a section here, newest first. A release's notes on Gi
 ## 0.2.6
 
 - `pool` is built on PoolKit 0.5.4. Nothing changes in its commands, their output, the settings or the index.
+- `pool index --people` and `pool index --read-text` read the photos on this Mac first and the photos only in iCloud after, so the photos already here are done before the first download.
 
 ## 0.2.5
 
