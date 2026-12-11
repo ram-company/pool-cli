@@ -6,8 +6,8 @@ import PackageDescription
 /// the platform package at this exact commit. SwiftPM refuses a version of a package that takes a dependency by
 /// commit, as the platform package takes SwiftMacros. The platform package names the PoolKit it takes itself, from
 /// a version up to the next minor one: raise both together.
-let poolKitVersion: Version = "0.5.4"
-let platformRevision = "b7fbd0d67673e3c8d850581afe7455c2e86f13be"
+let poolKitVersion: Version = "0.5.5"
+let platformRevision = "331f98028176a13f5e2f4a138ec1b009d7fbccab"
 
 func kit(_ product: String) -> Target.Dependency {
     .product(name: product, package: "pool-kit")
