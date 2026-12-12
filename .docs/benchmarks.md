@@ -1,6 +1,6 @@
 # Benchmarks
 
-Every number `pool`'s documentation quotes, with how it was measured. All of it was measured on one Mac: a MacBook Pro (Mac16,8), Apple M4 Pro, 24 GB, macOS 27.2.1, on 17 November 2026. The baseline is Pool's SigLIP 2 B/16 export through Core ML, which is `pool`'s default.
+Every number `pool`'s documentation quotes, with how it was measured. All of it was measured on one Mac: a MacBook Pro (Mac16,8), Apple M4 Pro, 24 GB, macOS 27.2.1, on 17 November 2026, except [A first index on a phone](#a-first-index-on-a-phone), which was measured on an iPhone. The baseline is Pool's SigLIP 2 B/16 export through Core ML, which is `pool`'s default.
 
 ## Which model
 
@@ -201,6 +201,17 @@ How many at once, through the image manager, 150 seconds each: 2 gave 65 photos 
 Reading the text itself is not the limit. 454 screenshots already on the Mac, read 2 at once: 14 a second; 4: 25; 8: 36; 16: 47; 32: 50. `pool` reads at most the core count minus four at once (8 here), because with 32 every thread of the shared pool sat in Vision and the rest of the job (downloads handing over, timeouts, saving) stopped getting a turn: a 45-minute read on the library ended with 13 minutes of nothing. With the cap, a 20-minute read never paused inside `pool`; its pace was then set by iCloud, whose download operations took a median of 17 to 27 s that night against 1.4 s earlier.
 
 Photos keeps every copy it downloads.
+
+## A first index on a phone
+
+How soon a first index makes photos searchable, through PoolKit's `PhotoIndex` in an iOS app: an iPhone 17 Pro Max, a Photos library of about 50,650 items, a Release build, the model already compiled (warm), a fresh index each run. PoolKit 0.5.6 listed and saved the whole library before it embedded anything; 0.5.7 embeds the first photos while the rest are listed, newest first. Four runs of each, 11 December 2026:
+
+| | 0.5.6 | 0.5.7 |
+|---|---|---|
+| First photos searchable | 15.3 to 17.7 s | 0.8 to 1.6 s |
+| Newest 1,000 photos searchable | 21.9 to 24.2 s | 8.4 to 9.1 s |
+
+The whole library takes as long as before: the change moves the first results earlier, not the end.
 
 ## Background wakes
 

@@ -2,6 +2,12 @@
 
 Each release of `pool` has a section here, newest first. A release's notes on GitHub are its section, the lines under `## <version>`.
 
+## 0.2.9
+
+- `pool` is built on PoolKit 0.5.7.
+- The first `pool index` of the Photos library embeds photos while the library is still listed, newest first, so the newest are searchable before the listing ends. The whole library takes as long as before.
+- The index's format on disk changes. An index from an earlier `pool` is updated the next time it is indexed, and an index this `pool` has opened no longer opens in an earlier one (`index.newer_index`).
+
 ## 0.2.8
 
 - `pool` is built on PoolKit 0.5.6. Nothing changes in its commands, their output, the settings or the index.
