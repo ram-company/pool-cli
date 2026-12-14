@@ -1,5 +1,5 @@
 {
-  "originHash" : "c03e1e1340e1ca481ecee4582c4188bdc39f59571d484f8ec2419e9431006597",
+  "originHash" : "0061ff27158850443e968bd50da22452973576dc25771c42f3f01579edb6afd7",
   "pins" : [
     {
       "identity" : "combine-schedulers",
@@ -33,8 +33,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/ram-company/pool-kit",
       "state" : {
-        "revision" : "6818a7b7e69231fd92d57f054a093ace9d586a38",
-        "version" : "0.5.8"
+        "revision" : "884e6afeaefa47fc31746ee4f885f08709547c3b",
+        "version" : "0.5.9"
       }
     },
     {
@@ -42,7 +42,7 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/ram-company/pool-kit-spi",
       "state" : {
-        "revision" : "ab791324f1b9a6ab2987d8de3174c32ba7b7ba5f"
+        "revision" : "107ac4adf213f0371bcbee45209d7c2d904f728b"
       }
     },
     {
