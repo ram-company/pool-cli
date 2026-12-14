@@ -2,6 +2,11 @@
 
 Each release of `pool` has a section here, newest first. A release's notes on GitHub are its section, the lines under `## <version>`.
 
+## 0.2.10
+
+- `pool` is built on PoolKit 0.5.8. Nothing changes in its commands, their output, the settings or the index.
+- `pool index --people` and `pool index --read-text` read a run of the newest 1,000 unread photos at a time, the ones on this Mac first within each run, so a recent photo only in iCloud is no longer read after every older photo on this Mac.
+
 ## 0.2.9
 
 - `pool` is built on PoolKit 0.5.7.
