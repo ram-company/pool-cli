@@ -81,14 +81,18 @@ struct Pool: AsyncParsableCommand {
 
     /// The commands that read only the index, the settings and pool's own files, so nothing they do asks macOS
     /// for a privacy grant: they run without the relaunch that makes the grant Pool CLI's (about 40 ms of every run).
+    /// Not `status`, which reports the Photos grant, and the grant is the relaunched process's.
     static let needsNoPrivacyGrant: Set<String> = [
-        "search", "similar", "status", "events", "places", "categories", "commands", "skill", "config", "keys", "providers",
+        "search", "similar", "events", "places", "categories", "commands", "skill", "config", "keys", "providers",
         "changes", "telemetry", "help", "--help", "-h", "--version",
     ]
 
-    /// Whether the command `first` names may read what a privacy grant guards; nil is bare `pool`, the welcome screen.
-    static func ownsPrivacyGrants(_ first: String?) -> Bool {
-        first.map { !needsNoPrivacyGrant.contains($0) } ?? false
+    /// Whether a run of `arguments` may read what a privacy grant guards; none is bare `pool`, the welcome screen.
+    /// An areas file may sit in Documents or on the Desktop, which macOS guards as it guards Photos.
+    static func ownsPrivacyGrants(_ arguments: [String]) -> Bool {
+        guard let first = arguments.first else { return false }
+        let readsAFile = arguments.contains { $0 == "--areas" || $0.hasPrefix("--areas=") }
+        return !needsNoPrivacyGrant.contains(first) || readsAFile
     }
 
     static func main() async {
@@ -96,7 +100,7 @@ struct Pool: AsyncParsableCommand {
         // writes fail quietly and the exit code stays the command's own. The relaunched copy inherits this.
         signal(SIGPIPE, SIG_IGN)
         Output.encoder.userInfo[Next.writingKey] = writingWhenSuggested
-        if ownsPrivacyGrants(CommandLine.arguments.dropFirst().first) { Responsibility.disclaimIfNeeded() }
+        if ownsPrivacyGrants(Array(CommandLine.arguments.dropFirst())) { Responsibility.disclaimIfNeeded() }
         _ = RunRecord.started
         var parsed: (any ParsableCommand.Type)?
         do {
@@ -525,7 +529,11 @@ func runCommand(
                 return first
             }
             if let first, now - first.at > .milliseconds(500) { exit(number == SIGINT ? 130 : 128 + number) }
+            guard first == nil else { return }
             task.cancel()
+            // Nobody presses a second Ctrl-C for launchd or `timeout`: work stuck where a cancel cannot reach
+            // (a read from a pipe) ends as the default action would have ended it.
+            if number != SIGINT { DispatchQueue.main.asyncAfter(deadline: .now() + 10) { exit(128 + number) } }
         }
         source.resume()
         return source

@@ -794,6 +794,8 @@ struct LabelCommand: AsyncParsableCommand {
                     }
                     return answers
                 }
+                // A stop turns the page's requests into failures; none of them is an answer.
+                if Task.isCancelled { throw .cancelled }
                 // A decider that failed every photo of a page the same way (not running, a key refused) would fail the rest too.
                 let failures = answers.compactMap(\.failure)
                 if let failure = failures.first, failures.count == answers.count, failures.allSatisfy({ $0 == failure }) { throw failure }

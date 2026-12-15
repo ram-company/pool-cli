@@ -5,8 +5,8 @@ pool="$1"
 work="$2"
 
 # Seconds per call, and per polling loop for kill and watch (each of those can overrun by one poll and its grace).
-# With each call's 10 s of grace these sum to 2,645 s; the retried removal's loop adds 120 s and the four loops'
-# overruns 100 s, 2,865 s in all, which must stay under the end-to-end step's timeout-minutes in
+# With each call's 10 s of grace these sum to 2,645 s; the retried removal's loop adds 120 s, the four loops'
+# overruns 100 s and the watcher's stop 20 s, 2,885 s in all, which must stay under the end-to-end step's timeout-minutes in
 # .github/workflows/ci.yml (50 min, 3,000 s), so the script names the hang.
 images_deadline=120
 version_deadline=30
@@ -258,7 +258,7 @@ group=$!
 first="$(indexed_until "blue-square.png red-circle.png")"
 after="$first"
 if [[ "$first" == "blue-square.png red-circle.png" ]]; then
-  gone="$(python3 -c "import json, sys; print(next(i['id'] for i in json.load(sys.stdin)['data']['items'] if i['id'].endswith('/blue-square')))" < <("$pool" sources --format json < /dev/null))"
+  gone="$(python3 -c "import json, sys; print(next(i['id'] for i in json.load(sys.stdin)['data']['items'] if i['id'].endswith('/blue-square')))" < <(bounded "$sources_deadline" "$pool" sources --format json < /dev/null))"
   # `pool sources remove` does not wait for a pass that is running: it is tried again.
   stop_at=$((SECONDS + watch_deadline))
   while (( SECONDS < stop_at )); do
@@ -272,8 +272,13 @@ fi
 # SIGTERM (launchd's stop, `timeout`) ends a watcher as Ctrl-C does: its wait is cancelled, a JSON reader gets the
 # cancelled error, and the exit is the signal's own 143.
 kill -TERM -"$group" 2> /dev/null || true
+# Killed outright, which shows as 137, if it outlives the 10 s pool gives a stop before it ends the process itself.
+(sleep $((2 * poll_deadline)) && kill -KILL -"$group" 2> /dev/null) &
+killer=$!
 stopped=0
 wait "$group" 2> /dev/null || stopped=$?
+kill "$killer" 2> /dev/null || true
+wait "$killer" 2> /dev/null || true
 [[ "$first" == "blue-square.png red-circle.png" ]] || { cat "$out/watched.err" >&2; fail "the watcher did not index its two folders within ${watch_deadline} s: the index holds '$first'"; }
 [[ "$after" == "green-triangle.png red-circle.png" ]] || { cat "$out/watched.err" "$out/watched-remove.err" "$out/watched-add-3.err" >&2; fail "a watcher whose folder was removed and another added holds '$after' after ${watch_deadline} s, not the kept and the added folder's images"; }
 [[ "$stopped" -eq 143 ]] || { cat "$out/watched.err" >&2; fail "the watcher stopped by SIGTERM exited with $stopped, not 143"; }

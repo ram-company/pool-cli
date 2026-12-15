@@ -72,7 +72,10 @@ public enum Argv: Sendable {
         guard given.contains("-") else { return given }
         guard given == ["-"] else { throw .query(.invalidArgument("`-` reads the ids from stdin, one a line, and takes no other id beside it.")) }
         // Lines end at a line feed only: a carriage return or another line separator may be part of a path.
-        let ids = stdin().unicodeScalars.split(separator: "\n").map { String(Substring($0)) }.map { $0.hasSuffix("\r") ? String($0.dropLast()) : $0 }.filter { !$0.allSatisfy(\.isWhitespace) }
+        let text = stdin()
+        // A read from a pipe does not end on a stop; what was asked for meanwhile no longer is.
+        guard !Task.isCancelled else { throw .cancelled }
+        let ids = text.unicodeScalars.split(separator: "\n").map { String(Substring($0)) }.map { $0.hasSuffix("\r") ? String($0.dropLast()) : $0 }.filter { !$0.allSatisfy(\.isWhitespace) }
         guard !ids.isEmpty else { throw .query(.invalidArgument("`-` read no ids from stdin: pipe them in, one a line (`--format ids`).")) }
         return ids
     }
