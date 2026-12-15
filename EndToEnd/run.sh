@@ -188,9 +188,9 @@ check doctor "not any(c['name'] == 'settings' for c in d['data']['items'])" "poo
 check doctor "any(c['name'] == 'people' and c.get('next', {}).get('writes') is True and c['next'] in d.get('next', []) for c in d['data']['items'])" "pool doctor's people fix is missing, not marked, or not in its next"
 check doctor "all(n.get('writes') is True for n in d.get('next', []) + [c['next'] for c in d['data']['items'] if 'next' in c] if n['command'].split()[:2] in (['pool', 'index'], ['pool', 'service'], ['pool', 'permissions']) or n['command'].split()[0] != 'pool')" "pool doctor suggests a command that writes or needs the person without marking it"
 
-# A pass killed outright goes on where it stopped when pool index runs again: nothing it committed is lost,
-# nothing fails, and at most the batches in flight are embedded twice. A second index of its own beside the
-# first, with the same model: many copies of the images, so the kill lands while the pass embeds.
+# A pass killed outright goes on where it stopped when pool index runs again: nothing it committed is lost or
+# embedded again, nothing fails, and only the batches in flight at the kill are embedded twice. A second index of
+# its own beside the first, with the same model: many copies of the images, so the kill lands while the pass embeds.
 copies="$work/copies"
 mkdir -p "$copies"
 for n in $(seq 1 400); do mkdir "$copies/$n" && cp "$images"/*.png "$copies/$n/"; done
@@ -212,8 +212,11 @@ wait "$group" 2> /dev/null || true
 run_pool "$doctor_deadline" killed-status status
 check killed-status "0 < d['data']['index']['embedded'] < $total" "the pass was not killed partway: it had embedded none or all of $total"
 check killed-status "d['data'].get('indexerPID') is None" "the killed pass still holds the index lock"
+committed="$(python3 -c "import json, sys; print(json.load(open(sys.argv[1]))['data']['index']['embedded'])" "$out/killed-status.json")"
 run_pool "$resume_deadline" resumed index
 check resumed "d['data']['index']['failed'] == 0 and d['data']['index']['progress']['failed'] == 0" "the pass after the kill failed on some images"
+# The files are as they were, so the rest is all there is to embed: a pass that started over would embed every image again.
+check resumed "d['data']['index']['embedded'] == $total - $committed" "the pass after the kill did not embed exactly the $((total - committed)) images the killed pass left"
 check resumed "d['data']['index']['progress']['embedded'] == d['data']['index']['progress']['total'] == $total" "the pass after the kill did not finish the index"
 export POOL_DATABASE="$work/data/index.sqlite"
 
