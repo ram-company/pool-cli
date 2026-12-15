@@ -514,7 +514,7 @@ struct ServiceCommand: AsyncParsableCommand {
 
         @OptionGroup var output: DocumentOptions
 
-        /// The service starts `pool index` with this number, which would refuse it on every start.
+        /// Refused here, where a person reads it; `pool index` itself runs with 1 to 3 whatever the plist says.
         func checkNumbers() throws(PoolError) { try requireNumber("--encoders", encoders, in: 1...3, takes: "1, 2 or 3") }
 
         func run() async throws {

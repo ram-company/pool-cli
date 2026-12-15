@@ -124,9 +124,6 @@ import Testing
     @Test(arguments: [
         ("--remote-workers=-1", "--remote-workers takes 0 to 1024; got -1."),
         ("--remote-workers=1000000000", "--remote-workers takes 0 to 1024; got 1000000000."),
-        ("--encoders=0", "--encoders takes 1, 2 or 3; got 0."),
-        ("--encoders=-1", "--encoders takes 1, 2 or 3; got -1."),
-        ("--encoders=4", "--encoders takes 1, 2 or 3; got 4."),
         ("--limit=-1", "--limit takes 0 or more photos; got -1."),
         ("--interval=0", "--interval takes 1 second or more; got 0."),
         ("--interval=-1", "--interval takes 1 second or more; got -1."),
@@ -140,6 +137,12 @@ import Testing
         try IndexCommand.parse([]).checkNumbers()
         try IndexCommand.parse(["--remote-workers=0", "--encoders=1", "--limit=0", "--interval=1"]).checkNumbers()
         try IndexCommand.parse(["--remote-workers=1024", "--encoders=3"]).checkNumbers()
+    }
+
+    /// A service installed with such a number starts `pool index` with it at every login, so the pass must go on.
+    @Test(arguments: ["0", "-1", "4"])
+    func anIndexPassStillRunsWithAnEncoderCountOutsideOneToThree(encoders: String) throws {
+        try IndexCommand.parse(["--watch", "--interval", "600", "--encoders=\(encoders)", "--format", "json"]).checkNumbers()
     }
 
     /// A sheet of cells without a size was written and reported as done; a size nothing can hold never came back.
