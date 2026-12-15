@@ -79,12 +79,24 @@ struct Pool: AsyncParsableCommand {
         return found
     }
 
+    /// The commands that read only the index, the settings and pool's own files, so nothing they do asks macOS
+    /// for a privacy grant: they run without the relaunch that makes the grant Pool CLI's (about 40 ms of every run).
+    static let needsNoPrivacyGrant: Set<String> = [
+        "search", "similar", "status", "events", "places", "categories", "commands", "skill", "config", "keys", "providers",
+        "changes", "telemetry", "help", "--help", "-h", "--version",
+    ]
+
+    /// Whether the command `first` names may read what a privacy grant guards; nil is bare `pool`, the welcome screen.
+    static func ownsPrivacyGrants(_ first: String?) -> Bool {
+        first.map { !needsNoPrivacyGrant.contains($0) } ?? false
+    }
+
     static func main() async {
         // A reader that leaves (`pool search … | head`) costs the rest of the output, never the command:
         // writes fail quietly and the exit code stays the command's own. The relaunched copy inherits this.
         signal(SIGPIPE, SIG_IGN)
         Output.encoder.userInfo[Next.writingKey] = writingWhenSuggested
-        Responsibility.disclaimIfNeeded()
+        if ownsPrivacyGrants(CommandLine.arguments.dropFirst().first) { Responsibility.disclaimIfNeeded() }
         _ = RunRecord.started
         var parsed: (any ParsableCommand.Type)?
         do {
@@ -482,11 +494,13 @@ enum Distance {
 
 // MARK: - Running
 
-/// Runs a command's work in a task that Ctrl-C cancels, prints failures in the requested format,
-/// and exits with the error's code.
+/// Runs a command's work in a task that Ctrl-C, SIGTERM and SIGHUP cancel, prints failures in the requested format,
+/// and exits with the error's code; one ended by SIGTERM or SIGHUP exits 128 plus the signal, as the default action would.
 /// A failure `stopsCleanly` names is printed like any other but exits 0, which the service's launch agent does not restart.
+/// `endSignals` false leaves SIGTERM and SIGHUP to a command that restores something of its own first.
 func runCommand(
-    format: Format, stopsCleanly: @Sendable (PoolError) -> Bool = { _ in false }, _ work: @escaping @Sendable () async throws(PoolError) -> Void,
+    format: Format, endSignals: Bool = true, stopsCleanly: @Sendable (PoolError) -> Bool = { _ in false },
+    _ work: @escaping @Sendable () async throws(PoolError) -> Void,
 ) async throws {
     let task = Task { () async -> PoolError? in
         do throws(PoolError) {
@@ -496,22 +510,27 @@ func runCommand(
             return error
         }
     }
-    signal(SIGINT, SIG_IGN)
-    let source = DispatchSource.makeSignalSource(signal: SIGINT, queue: .main)
-    let firstInterrupt = Mutex<ContinuousClock.Instant?>(nil)
-    source.setEventHandler {
-        // The first Ctrl-C cancels and lets the work stop cleanly; a later one quits now. A repeat
-        // within half a second is the relaunching parent forwarding the same Ctrl-C.
-        let now = ContinuousClock.now
-        let first = firstInterrupt.withLock { first in
-            defer { first = first ?? now }
-            return first
+    // The relaunching parent forwards SIGINT, SIGTERM and SIGHUP to this process, which does the work.
+    let stops = [SIGINT] + (endSignals ? [SIGTERM, SIGHUP] : [])
+    let firstStop = Mutex<(signal: Int32, at: ContinuousClock.Instant)?>(nil)
+    let sources = stops.map { number in
+        signal(number, SIG_IGN)
+        let source = DispatchSource.makeSignalSource(signal: number, queue: .main)
+        source.setEventHandler {
+            // The first stop cancels and lets the work stop cleanly; a later one quits now. A repeat within half
+            // a second is the relaunching parent forwarding the same signal.
+            let now = ContinuousClock.now
+            let first = firstStop.withLock { first in
+                defer { first = first ?? (number, now) }
+                return first
+            }
+            if let first, now - first.at > .milliseconds(500) { exit(number == SIGINT ? 130 : 128 + number) }
+            task.cancel()
         }
-        if let first, now - first > .milliseconds(500) { exit(130) }
-        task.cancel()
+        source.resume()
+        return source
     }
-    source.resume()
-    defer { source.cancel() }
+    defer { for source in sources { source.cancel() } }
     guard let error = await task.value else { return }
     RunRecord.failure.withLock { $0 = error.code }
     // Only search fails while indexing, and it takes --partial.
@@ -527,7 +546,8 @@ func runCommand(
     } else {
         print(Output.envelope(error, next: extra))
     }
-    throw ExitCode(stopsCleanly(error) ? 0 : error.exitCode)
+    let ended = firstStop.withLock { $0?.signal }.flatMap { $0 == SIGINT ? nil : 128 + $0 }
+    throw ExitCode(stopsCleanly(error) ? 0 : error == .cancelled ? ended ?? error.exitCode : error.exitCode)
 }
 
 /// Text on stderr. `FileHandle.write(_:)` raises an exception when the reader is gone, which ends the
