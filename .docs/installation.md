@@ -55,6 +55,8 @@ Everything else on this page you can run yourself. A suggestion `pool` prints in
 
 6. **Keep it current**, if the person agrees: `pool service install` runs the indexer in the background from login and picks up new photos as the library changes.
 
+   The service keeps going when one source cannot be read: Photos access was taken away, a folder was deleted or its drive is not mounted, or a folder became a link to another folder. That pass leaves the source out, keeps its photos in the index as they were, and tries it again at the next pass. Each pass names what it left out under `problems` in its `pool.index/1` document, with the source, an error code, a sentence and a hint; the service writes each pass's document to its log, `~/Library/Logs/Pool/index.log`, and `pool index --watch` on a terminal prints them as `warning:` and `hint:` lines. `pool index` run once stops with that error instead. Search keeps finding the photos the index already holds.
+
 ## Claude Code
 
 The plugin adds the skill. In Claude Code:
