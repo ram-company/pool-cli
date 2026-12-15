@@ -2,6 +2,21 @@
 
 Each release of `pool` has a section here, newest first. A release's notes on GitHub are its section, the lines under `## <version>`.
 
+## 0.2.15
+
+- `pool index --watch` and the background service wait a whole interval after each pass. Before, a pass that took longer than the interval, or a Mac that slept through one, was followed by another pass straight away. A change in the Photos library during a pass still starts the next pass as soon as the change has settled.
+- SIGTERM and SIGHUP stop a command the way Ctrl-C does: the work is cancelled, a reader of JSON gets the `cancelled` error document, and the exit code is the signal's own (143 for SIGTERM). This is how `launchctl` stops the background service and how `timeout` ends a command. Before, the process was killed where it stood. Work that a cancel cannot reach, such as `pool keys set` still reading its pipe, ends 10 seconds after the signal, and a key that arrives after the signal is not saved.
+- `pool search`, `similar`, `events`, `places`, `categories`, `changes` and the settings commands start sooner: they read only the index and pool's own files, so they no longer relaunch themselves to hold the Photos grant. With `--areas` they still do, since the file may be in a folder macOS guards.
+- `pool config set search.model` refuses a model that is not installed, as `pool models use` does (the built-in model, which `pool index` installs, is always accepted), and `pool config set` and `unset` of `search.model` restart the background service on the new model. Before, the service went on indexing with the old one while searches asked for the new one.
+- A settings file with `search.encoders` outside 1 to 3 is refused as `config.invalid`, as `pool config set` already refused it.
+- Requests to a remote model, decider or describer fail at once when the server cannot be reached (an Ollama that is not running, a wrong host), instead of retrying for 15 seconds. A timeout or a dropped connection is still retried, and so are 429 and 5xx answers. `pool label` stops with the decider's error when it failed every photo of a page the same way, instead of printing one error line per photo and exiting 0; photos that could not be loaded are still lines with an error.
+- `pool people review` prints the commands it ran with `--person`, the spelling the help shows, instead of the older `--from`.
+- `pool people sheet` refuses more than 24 groups or people. Past that, the faces it listed named cells the sheet did not have.
+- `pool service status --json` says whether the service is `running`, as the table does.
+- `pool changes --format ids` prints each change's id instead of its date.
+- `pool uninstall` also removes the pictures a face model program was handed and the photos `pool bench --background` generates, and a face model program's session removes the pictures a killed one left.
+- The install's timing runs of a model are no longer counted as uses of `pool models time-text` in the usage counts.
+
 ## 0.2.14
 
 - A folder removed with `pool sources remove` while `pool index --watch` or the background service is running stays removed, and a folder added meanwhile is read at the next pass. Before, the removed folder's photos came back and the new folder waited for a restart. A running watcher also picks up `search.encoders` and `service.power` changed with `pool config set`.
