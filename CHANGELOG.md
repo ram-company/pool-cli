@@ -2,6 +2,19 @@
 
 Each release of `pool` has a section here, newest first. A release's notes on GitHub are its section, the lines under `## <version>`.
 
+## 0.2.14
+
+- A folder removed with `pool sources remove` while `pool index --watch` or the background service is running stays removed, and a folder added meanwhile is read at the next pass. Before, the removed folder's photos came back and the new folder waited for a restart. A running watcher also picks up `search.encoders` and `service.power` changed with `pool config set`.
+- A watching `pool index` or the background service no longer stops when Photos access is missing or a folder cannot be read. It goes on with the other sources, keeps the photos of the one it left out, names it under `problems`, and reads it again once it can. `pool index` run once still fails as before. This was tested with a source that refuses access, not by changing a real Photos permission.
+- A folder that was replaced by a link to another folder is refused instead of being read as that other folder.
+- `pool index --remote-workers=-1` is refused as a bad argument (exit 64) instead of crashing the pass. `pool index` also refuses a `--remote-workers` above 1024, a negative `--limit` and an `--interval` below 1. `pool export --size` and `pool bench --count` take 1 or more, and `pool service install --encoders` takes 1 to 3.
+- `pool index --encoders` still runs with 1 to 3 encoders whatever number it is given, so a background service installed with another number keeps working. A service installed with `--encoders -1` could not start at all; it now does.
+- `pool sheet --cell` takes 64 to 1024 pixels. Smaller values wrote a sheet of a few pixels and larger ones could run without ending.
+- `pool index --videos --limit N` samples every video the filters leave in. `--limit` counts only the photos embedded; before, it also capped the videos.
+- `pool index --retry-failures --videos` no longer forgets the photos that failed again in the same run.
+- `pool index --watch` that the power setting pauses runs none of the opt-in jobs until a pass goes on. Before, `--videos` could still download and sample videos during the pause.
+- `pool` is built on PoolKit 0.6.1, which also keeps a pass running when it is handed a worker count below zero. Its other fixes are for apps that use PoolKit directly. The index's format on disk is unchanged.
+
 ## 0.2.13
 
 - `pool` is built on PoolKit 0.6.0. Nothing changes in its commands, their output, the settings or the index. PoolKit's new Profile is not part of `pool`.
