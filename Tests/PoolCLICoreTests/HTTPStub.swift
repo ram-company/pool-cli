@@ -8,11 +8,18 @@ final class HTTPStub: URLProtocol, @unchecked Sendable {
         var status: Int
         var headers: [String: String]
         var body: Data
+        /// The request fails as the loading system would fail it, with no response.
+        var failure: URLError.Code?
 
         init(status: Int = 200, headers: [String: String] = [:], _ object: [String: Any]) {
             self.status = status
             self.headers = headers
             body = (try? JSONSerialization.data(withJSONObject: object)) ?? Data()
+        }
+
+        init(failing code: URLError.Code) {
+            self.init([:])
+            failure = code
         }
     }
 
@@ -67,6 +74,7 @@ final class HTTPStub: URLProtocol, @unchecked Sendable {
         }
         let body = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
         let reply = responder?(index, body) ?? Reply(status: 500, [:])
+        if let failure = reply.failure { return client?.urlProtocol(self, didFailWithError: URLError(failure)) ?? () }
         let response = HTTPURLResponse(url: request.url!, statusCode: reply.status, httpVersion: nil, headerFields: reply.headers)!
         if (300..<400).contains(reply.status), let location = reply.headers["Location"].flatMap(URL.init(string:)) {
             // The loader asks the task's delegate; when it refuses, this response is the task's own.
