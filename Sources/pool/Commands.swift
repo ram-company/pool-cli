@@ -205,9 +205,12 @@ struct SheetCommand: AsyncParsableCommand {
 
     @OptionGroup var output: DocumentOptions
 
+    func checkNumbers() throws(PoolError) { try requireNumber("--cell", cell, in: 64...1024, takes: "64 to 1024 pixels") }
+
     func run() async throws {
         let format = output.resolved
         try await runCommand(format: format) { [ids, out, cell] () throws(PoolError) in
+            try checkNumbers()
             let ids = try Argv.photoIDs(ids)
             let (store, _) = try makeStore()
             let url = URL(filePath: (out as NSString).expandingTildeInPath)
@@ -243,9 +246,12 @@ struct ExportCommand: AsyncParsableCommand {
 
     @OptionGroup var output: DocumentOptions
 
+    func checkNumbers() throws(PoolError) { try requireNumber("--size", size, in: 1..., takes: "1 pixel or more") }
+
     func run() async throws {
         let format = output.resolved
         try await runCommand(format: format) { [ids, out, to, size, noICloud] () throws(PoolError) in
+            try checkNumbers()
             let ids = try Argv.photoIDs(ids)
             guard let folder = out ?? to else { throw .query(.invalidArgument("Say where to write the copies: --out <dir>.")) }
             let (store, _) = try makeStore()
@@ -508,9 +514,13 @@ struct ServiceCommand: AsyncParsableCommand {
 
         @OptionGroup var output: DocumentOptions
 
+        /// The service starts `pool index` with this number, which would refuse it on every start.
+        func checkNumbers() throws(PoolError) { try requireNumber("--encoders", encoders, in: 1...3, takes: "1, 2 or 3") }
+
         func run() async throws {
             let format = output.resolved
             try await runCommand(format: format) { [encoders] () throws(PoolError) in
+                try checkNumbers()
                 guard let executable = Bundle.main.executableURL?.resolvingSymlinksInPath().path else { throw .io("pool could not find its own path") }
                 let plist: [String: Any] = [
                     "Label": ServiceCommand.label,
@@ -625,9 +635,12 @@ struct BenchCommand: AsyncParsableCommand {
 
     @OptionGroup var output: OutputOptions
 
+    func checkNumbers() throws(PoolError) { try requireNumber("--count", count, in: 1..., takes: "1 photo or more") }
+
     func run() async throws {
         let format = output.resolved
         try await runCommand(format: format) { [count, lanes, videos, icloud, faces, faceModelFolder, background, model] () throws(PoolError) in
+            try checkNumbers()
             if let background {
                 let budgets = try background.split(separator: ",").map { entry throws(PoolError) -> Double in
                     guard let seconds = Double(entry), seconds.isFinite, (0...3600).contains(seconds) else {

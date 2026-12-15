@@ -120,6 +120,52 @@ import Testing
         #expect(whole.status == .ok && whole.detail.hasPrefix("10 photos") && whole.next == nil)
     }
 
+    /// `pool index --remote-workers=-1` was taken as it stood and ended the pass with a range that could not be made.
+    @Test(arguments: [
+        ("--remote-workers=-1", "--remote-workers takes 0 to 1024; got -1."),
+        ("--remote-workers=1000000000", "--remote-workers takes 0 to 1024; got 1000000000."),
+        ("--encoders=0", "--encoders takes 1, 2 or 3; got 0."),
+        ("--encoders=-1", "--encoders takes 1, 2 or 3; got -1."),
+        ("--encoders=4", "--encoders takes 1, 2 or 3; got 4."),
+        ("--limit=-1", "--limit takes 0 or more photos; got -1."),
+        ("--interval=0", "--interval takes 1 second or more; got 0."),
+        ("--interval=-1", "--interval takes 1 second or more; got -1."),
+    ])
+    func anIndexPassRefusesANumberItCannotRunWith(option: String, message: String) throws {
+        let command = try IndexCommand.parse([option])
+        #expect(throws: PoolError.query(.invalidArgument(message))) { try command.checkNumbers() }
+    }
+
+    @Test func anIndexPassTakesTheNumbersAtTheEdgeOfEachRange() throws {
+        try IndexCommand.parse([]).checkNumbers()
+        try IndexCommand.parse(["--remote-workers=0", "--encoders=1", "--limit=0", "--interval=1"]).checkNumbers()
+        try IndexCommand.parse(["--remote-workers=1024", "--encoders=3"]).checkNumbers()
+    }
+
+    /// A sheet of cells without a size was written and reported as done; a size nothing can hold never came back.
+    @Test func theOtherCommandsRefuseASizeOrCountTheyCannotWorkWith() throws {
+        for cell in ["0", "-5", "100000"] {
+            let sheet = try SheetCommand.parse(["a", "--cell=\(cell)"])
+            #expect(throws: PoolError.query(.invalidArgument("--cell takes 64 to 1024 pixels; got \(cell)."))) { try sheet.checkNumbers() }
+        }
+        try SheetCommand.parse(["a"]).checkNumbers()
+        for size in ["0", "-1"] {
+            let export = try ExportCommand.parse(["a", "--out", "copies", "--size=\(size)"])
+            #expect(throws: PoolError.query(.invalidArgument("--size takes 1 pixel or more; got \(size)."))) { try export.checkNumbers() }
+        }
+        try ExportCommand.parse(["a", "--out", "copies"]).checkNumbers()
+        for count in ["0", "-1"] {
+            let bench = try BenchCommand.parse(["--count=\(count)"])
+            #expect(throws: PoolError.query(.invalidArgument("--count takes 1 photo or more; got \(count)."))) { try bench.checkNumbers() }
+        }
+        try BenchCommand.parse([]).checkNumbers()
+        for encoders in ["0", "4"] {
+            let install = try ServiceCommand.Install.parse(["--encoders=\(encoders)"])
+            #expect(throws: PoolError.query(.invalidArgument("--encoders takes 1, 2 or 3; got \(encoders)."))) { try install.checkNumbers() }
+        }
+        try ServiceCommand.Install.parse([]).checkNumbers()
+    }
+
     @Test func theReviewScreenIsMarkedAsNeedingThePerson() {
         #expect(Pool.writing.contains("pool people review"))
     }

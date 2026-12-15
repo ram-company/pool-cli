@@ -391,6 +391,12 @@ struct RankingOptions: ParsableArguments {
     }
 }
 
+/// A number an option takes only within a range, refused as the command starts: before it opens the index, loads a
+/// model or writes anything.
+func requireNumber(_ flag: String, _ value: Int, in range: some RangeExpression<Int>, takes: String) throws(PoolError) {
+    guard range.contains(value) else { throw .query(.invalidArgument("\(flag) takes \(takes); got \(value).")) }
+}
+
 /// Unconditional, so `--limit -5` is a number out of range rather than a missing value followed by an option.
 struct PageOptions: ParsableArguments {
     static let limitHelp = "1 to \(Paging.limits.upperBound)"
