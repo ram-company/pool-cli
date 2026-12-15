@@ -184,17 +184,15 @@ struct IndexCommand: AsyncParsableCommand, Writes {
                     options.remoteWorkers = remoteWorkers
                     options.retryFailures = retryFailures
                     options.limit = limit
-                    // The service keeps to the power setting; a pass the person runs by hand does not.
-                    var passOptions = options
-                    if watch { passOptions.pause = (settings.service?.policy ?? .pauseOnLowPower).check(origin: .backgroundWake) }
-                    let summary = try await indexPass(indexer, sources: sources, options: passOptions)
+                    // A watcher keeps to the power setting; a pass the person runs by hand does not.
+                    if watch { options.pause = (settings.service?.policy ?? .pauseOnLowPower).check(origin: .backgroundWake) }
+                    let summary = try await indexPass(indexer, sources: sources, options: options)
+                    // A paused pass leaves the categories and every job for one the setting lets run: a job reads and downloads as a pass does.
+                    guard summary.paused == nil else { return (summary, leftOut, nil, nil, nil, nil, nil) }
                     // A folder that did not answer would hold every job's reads of its photos the same way.
                     let answering = sources.filter { !summary.notAnswering.contains($0.id) }
-                    // A paused pass leaves the categories for one the setting lets run; only the service pauses, and it runs no jobs.
-                    if summary.paused == nil {
-                        let screenshots = try screenshotLabeler?.readyForPool()
-                        _ = try await fromIndexer { () async throws(IndexingError<PoolError>) in try await indexer.labelCategories(screenshots: screenshots, photoHead: PhotoCategoryHead.installed) }
-                    }
+                    let screenshots = try screenshotLabeler?.readyForPool()
+                    _ = try await fromIndexer { () async throws(IndexingError<PoolError>) in try await indexer.labelCategories(screenshots: screenshots, photoHead: PhotoCategoryHead.installed) }
                     // Settled against the index as this pass left it: a photo it imported has its place only now.
                     let scope = try store.resolved(asked)
                     let videoScope = videos ? scope : nil

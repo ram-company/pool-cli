@@ -64,6 +64,18 @@ import UniformTypeIdentifiers
         #expect((frames.indexed, frames.videos) == (2, 2))
     }
 
+    /// A watcher that the power setting pauses must not go on to download and sample every video.
+    @Test func theVideoPassPausesWhereThePassOverTheStillsWould() async throws {
+        try await Self.writeClip(to: root.appending(path: "one.mov"))
+        _ = try await pass(Indexer.Options())
+        var options = Indexer.Options()
+        options.pause = { _ in .lowPower }
+
+        let videos = try await pass(options.sampling(try store.resolved(PhotoQuery())))
+        #expect(videos.paused == .lowPower)
+        #expect(try store.frameProgress().indexed == 0)
+    }
+
     /// The pass over the stills has already tried the failures again; what failed in it must stay on record.
     @Test func thePhotosThatFailedAgainAreStillFailuresAfterTheVideoPass() async throws {
         // The header says how large the picture is, so the folder lists it; the pixels are cut off.
