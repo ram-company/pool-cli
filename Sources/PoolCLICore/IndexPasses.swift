@@ -13,10 +13,11 @@ package final class IndexPasses: Sendable {
     private let store: PhotoStore
     private let index: URL
     private let photoLibrary: (any AssetSource)?
-    private let wakeups: AsyncStream<Void>
-    private let wake: AsyncStream<Void>.Continuation
-    /// Nil without an interval: there is one pass and nothing to wake.
-    private let timer: Task<Void, Never>?
+    /// Whether the library changed since the last wait, or who waits for it to.
+    private let wake = Mutex(Wake.quiet)
+    /// Nil without an interval: there is one pass and nothing to wake. The interval counts from the end of a
+    /// pass, so a pass longer than it, or a Mac asleep through several, is followed by one wait, not by a pass per tick.
+    private let interval: Duration?
     /// Forwards the Photos library's changes while it is a source of the last pass; nil while it is not.
     private let libraryChanges = Mutex<Task<Void, Never>?>(nil)
 
@@ -25,15 +26,10 @@ package final class IndexPasses: Sendable {
         self.store = store
         self.index = index
         self.photoLibrary = photoLibrary
-        let (wakeups, wake) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
-        (self.wakeups, self.wake) = (wakeups, wake)
-        timer = interval.map { interval in
-            Task { for await _ in AsyncTimerSequence(interval: interval, clock: .continuous) { wake.yield() } }
-        }
+        self.interval = interval
     }
 
     deinit {
-        timer?.cancel()
         libraryChanges.withLock { $0 }?.cancel()
     }
 
@@ -51,7 +47,7 @@ package final class IndexPasses: Sendable {
             do throws(PoolError) {
                 sources.append(try readable(id))
             } catch {
-                guard timer != nil else { throw error }
+                guard interval != nil else { throw error }
                 leftOut.append(SourceProblem(source: id, code: error.code, message: error.message, hint: error.hint))
             }
         }
@@ -78,18 +74,23 @@ package final class IndexPasses: Sendable {
     /// False when there is one pass only; otherwise returns once the next is due: the interval is up or, while the
     /// Photos library is a source, the library changed. A wait that is cancelled is `cancelled`.
     package func another() async throws(PoolError) -> Bool {
-        guard timer != nil else { return false }
-        var due = wakeups.makeAsyncIterator()
-        guard await due.next() != nil, !Task.isCancelled else { throw .cancelled }
+        guard let interval else { return false }
+        await withTaskGroup { group in
+            group.addTask { try? await Task.sleep(for: interval, clock: .continuous) }
+            group.addTask { await self.libraryChange() }
+            await group.next()
+            group.cancelAll()
+        }
+        guard !Task.isCancelled else { throw .cancelled }
         return true
     }
 
     /// `sources` are the ones this pass reads, so the Photos library is among them only with access granted: nothing
     /// but `pool permissions request` may bring up the Photos prompt.
     private func observe(_ sources: [any AssetSource]) {
-        guard timer != nil else { return }
+        guard interval != nil else { return }
         let observes = sources.contains { $0.id == PhotoLibrarySource.sourceID }
-        let dropped = libraryChanges.withLock { [wake] forwarding -> Task<Void, Never>? in
+        let dropped = libraryChanges.withLock { forwarding -> Task<Void, Never>? in
             guard observes else {
                 defer { forwarding = nil }
                 return forwarding
@@ -97,11 +98,80 @@ package final class IndexPasses: Sendable {
             if forwarding == nil {
                 // Settled first, since iCloud delivers changes in bursts.
                 let changes = PhotoLibrarySource.changes().debounce(for: .seconds(5))
-                forwarding = Task { for await _ in changes { wake.yield() } }
+                forwarding = Task { [weak self] in
+                    for await _ in changes { self?.send(.changed) }
+                }
             }
             return nil
         }
         // Outside the lock: a cancel runs the stream's end, which unregisters the observer with Photos.
         dropped?.cancel()
+    }
+
+    /// Returns once the library changes, at once when it changed during the pass; a cancelled wait returns too.
+    private func libraryChange() async {
+        let id = UUID()
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { waiter in
+                send(.waiting(id, waiter))
+            }
+        } onCancel: {
+            send(.cancelled(id))
+        }
+    }
+
+    private func send(_ event: Wake.Event) {
+        wake.withLock { $0.handle(event) }?.resume()
+    }
+}
+
+/// Between two passes of a watcher: a change of the library is kept until a wait takes it, and a wait is
+/// resumed exactly once, by a change or by its own cancellation.
+enum Wake {
+    case quiet
+    case changed
+    case waiting(UUID, CheckedContinuation<Void, Never>)
+    /// A wait cancelled before it was stored.
+    case cancelledEarly(UUID)
+
+    enum Event {
+        case changed
+        case waiting(UUID, CheckedContinuation<Void, Never>)
+        case cancelled(UUID)
+    }
+
+    /// The new state, and the wait to resume.
+    mutating func handle(_ event: Event) -> CheckedContinuation<Void, Never>? {
+        switch (self, event) {
+        case (.quiet, .changed), (.changed, .changed), (.cancelledEarly, .changed):
+            self = .changed
+            return nil
+        case (.waiting(_, let waiter), .changed):
+            self = .quiet
+            return waiter
+        case (.changed, .waiting(_, let waiter)):
+            self = .quiet
+            return waiter
+        case (.cancelledEarly(let cancelled), .waiting(let id, let waiter)) where id == cancelled:
+            self = .quiet
+            return waiter
+        case (.quiet, .waiting(let id, let waiter)), (.cancelledEarly, .waiting(let id, let waiter)):
+            // A cancellation left behind by an earlier wait, which a change had already resumed, is no longer anyone's.
+            self = .waiting(id, waiter)
+            return nil
+        case (.waiting(let id, let waiter), .cancelled(let cancelled)) where id == cancelled:
+            self = .quiet
+            return waiter
+        case (.quiet, .cancelled(let id)), (.cancelledEarly, .cancelled(let id)):
+            self = .cancelledEarly(id)
+            return nil
+        case (.changed, .cancelled), (.waiting, .cancelled):
+            // A change resumed it already, and stays for the next wait.
+            return nil
+        case (.waiting, .waiting(_, let waiter)):
+            // One watcher waits at a time; a second would never be resumed.
+            assertionFailure("two waits for one library change")
+            return waiter
+        }
     }
 }
