@@ -101,11 +101,11 @@ struct IndexCommand: AsyncParsableCommand, Writes {
         "--no-icloud": false, "--model": true, "--format": true, "--json": false,
     ]
 
-    /// A pass hands these to the pipeline as they are, which has no answer for a count below nothing.
+    /// A pass hands these to the pipeline as they are, which has no answer for a count below nothing. Not `--encoders`:
+    /// the pipeline runs with 1 to 3 whatever is asked, and a service installed with another number must keep starting.
     func checkNumbers() throws(PoolError) {
         if let limit { try requireNumber("--limit", limit, in: 0..., takes: "0 or more photos") }
         try requireNumber("--interval", interval, in: 1..., takes: "1 second or more")
-        if let encoders { try requireNumber("--encoders", encoders, in: 1...3, takes: "1, 2 or 3") }
         try requireNumber("--remote-workers", remoteWorkers, in: 0...1024, takes: "0 to 1024")
     }
 
