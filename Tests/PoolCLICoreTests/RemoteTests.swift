@@ -40,12 +40,19 @@ extension HTTPTests {
 
     /// Nothing listens (an Ollama that is not running): asking again in 15 s would find the same, so the fix is said now.
     @Test func aHostThatRefusesTheConnectionFailsAtOnce() async throws {
-        let start = ContinuousClock.now
+        HTTPStub.answer(host: "refusing.http.test") { _, _ in .init(failing: .cannotConnectToHost) }
         let error = await #expect(throws: PoolError.self) {
-            try await HTTP.post(URL(string: "http://127.0.0.1:9/v1")!, headers: [:], json: [:])
+            try await HTTP.post(URL(string: "https://refusing.http.test/v1")!, headers: [:], json: [:])
         }
         #expect(error?.code == "model.remote_failed")
-        #expect(ContinuousClock.now - start < .seconds(10), "four retries wait 15 s")
+        #expect(HTTPStub.bodies(host: "refusing.http.test").count == 1)
+    }
+
+    @Test func aDroppedConnectionIsAskedAgain() async throws {
+        HTTPStub.answer(host: "dropped.http.test") { index, _ in index == 0 ? .init(failing: .networkConnectionLost) : .init(["ok": true]) }
+        let answer = try await HTTP.post(URL(string: "https://dropped.http.test/v1")!, headers: [:], json: [:])
+        #expect(answer["ok"] as? Bool == true)
+        #expect(HTTPStub.bodies(host: "dropped.http.test").count == 2)
     }
 }
 
