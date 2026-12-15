@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 @_spi(PoolCLI) @testable import PoolCLICore
 import PoolSourcesTesting
 import Testing
@@ -134,5 +135,30 @@ import UniformTypeIdentifiers
         let wait = Task { try await passes.another() }
         wait.cancel()
         await #expect(throws: PoolError.cancelled) { try await wait.value }
+    }
+
+    /// The interval counts from the end of a pass, so a pass longer than it, or a night asleep, is not followed by
+    /// another straight away.
+    @Test func aPassLongerThanTheIntervalIsFollowedByAWholeInterval() async throws {
+        let passes = IndexPasses(store: store, index: index, photoLibrary: nil, every: .milliseconds(300))
+        try await passes.run(waiting: false) { _, _ in try? await Task.sleep(for: .milliseconds(1000)) }
+        let start = ContinuousClock.now
+        #expect(try await passes.another())
+        #expect(ContinuousClock.now - start >= .milliseconds(250))
+    }
+
+    /// A change while a pass runs is not lost: the wait after it returns at once.
+    @Test(.timeLimit(.minutes(1))) func aLibraryChangeDuringAPassWakesTheWaitAfterIt() async {
+        let wake = Mutex(Wake.quiet)
+        #expect(wake.withLock { $0.handle(.changed) } == nil)
+        await withCheckedContinuation { waiter in wake.withLock { $0.handle(.waiting(UUID(), waiter)) }?.resume() }
+    }
+
+    /// A wait cancelled before it was stored is resumed when it is, not left waiting for a change.
+    @Test(.timeLimit(.minutes(1))) func aWaitCancelledBeforeItIsStoredStillEnds() async {
+        let wake = Mutex(Wake.quiet)
+        let id = UUID()
+        #expect(wake.withLock { $0.handle(.cancelled(id)) } == nil)
+        await withCheckedContinuation { waiter in wake.withLock { $0.handle(.waiting(id, waiter)) }?.resume() }
     }
 }
