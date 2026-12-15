@@ -1,4 +1,5 @@
 public import CoreGraphics
+@_spi(PoolCLI) import PoolIndex
 @_spi(PoolCLI) public import PoolIndexPipeline
 @_spi(PoolCLI) import PoolModels
 
@@ -87,6 +88,21 @@ package final class EmbeddingService: EmbeddingBackend {
 
     public func embed(text: String) async throws(PoolError) -> [Float] {
         try await backend.embed(text: text)
+    }
+}
+
+extension IndexOptions {
+    /// The options of the video pass that follows a pass over the stills with these, for the videos `scope` leaves in.
+    /// `limit` counts the photos that pass embeds and `retryFailures` it has acted on, so neither goes along: the
+    /// limit would leave videos in scope unsampled, and a second retry would forget the photos that just failed again.
+    package func sampling(_ scope: PhotoQuery) -> IndexOptions {
+        var options = self
+        options.job = .videoFrames(scope)
+        options.limit = nil
+        options.retryFailures = false
+        // iCloud serves whole video renditions, slower and larger than thumbnails.
+        options.remoteWorkers = min(remoteWorkers, 24)
+        return options
     }
 }
 

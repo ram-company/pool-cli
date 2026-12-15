@@ -239,11 +239,7 @@ struct IndexCommand: AsyncParsableCommand, Writes {
                     }
                     var videoSummary: IndexSummary?
                     if let videoScope {
-                        var videoOptions = options
-                        videoOptions.job = .videoFrames(videoScope)
-                        // iCloud serves whole video renditions, slower and larger than thumbnails.
-                        videoOptions.remoteWorkers = min(remoteWorkers, 24)
-                        videoSummary = try await indexPass(indexer, sources: answering, options: videoOptions)
+                        videoSummary = try await indexPass(indexer, sources: answering, options: options.sampling(videoScope))
                     }
                     return (summary, creatorSummary, textSummary, describeSummary, peopleSummary, videoSummary)
                 }
