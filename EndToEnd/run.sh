@@ -103,6 +103,12 @@ check sources-add "d['success']" "pool sources add did not succeed"
 # Before the first pass the index is empty: doctor says so and offers the pass.
 run_pool "$doctor_deadline" doctor-empty doctor
 check doctor-empty "any(c['name'] == 'index' and c['status'] == 'warn' and c.get('next', {}).get('command') == 'pool index' for c in d['data']['items'])" "pool doctor did not call an empty index a warning with pool index as its fix"
+# A number a pass cannot run with is refused as the line is read. With photos waiting, as here before the first pass,
+# `--remote-workers=-1` once ended the pass in a trap; a pass with nothing to embed never got that far.
+refused=0
+bounded "$pipe_deadline" "$pool" index --remote-workers=-1 < /dev/null > "$out/workers.json" 2> "$out/workers.err" || refused=$?
+[[ "$refused" -eq 64 ]] || { cat "$out/workers.err" >&2; fail "pool index --remote-workers=-1 exited with $refused, not 64"; }
+check workers "d['error']['code'] == 'query.invalid_argument' and '--remote-workers' in d['error']['message']" "pool index --remote-workers=-1 was not refused as an invalid argument"
 run_pool "$index_deadline" index index
 check index "d['success'] and d['data']['index']['embedded'] == $count" "pool index did not embed all $count images"
 check index "d['data']['index']['failed'] == 0 and d['data']['index']['progress']['failed'] == 0" "pool index failed on some images"
@@ -219,12 +225,6 @@ check resumed "d['data']['index']['failed'] == 0 and d['data']['index']['progres
 # The files are as they were, so the rest is all there is to embed: a pass that started over would embed every image again.
 check resumed "d['data']['index']['embedded'] == $total - $committed" "the pass after the kill did not embed exactly the $((total - committed)) images the killed pass left"
 check resumed "d['data']['index']['progress']['embedded'] == d['data']['index']['progress']['total'] == $total" "the pass after the kill did not finish the index"
-
-# A number a pass cannot run with is refused as the line is read: `--remote-workers=-1` once ended the pass in a trap.
-refused=0
-bounded "$pipe_deadline" "$pool" index --remote-workers=-1 < /dev/null > "$out/workers.json" 2> "$out/workers.err" || refused=$?
-[[ "$refused" -eq 64 ]] || { cat "$out/workers.err" >&2; fail "pool index --remote-workers=-1 exited with $refused, not 64"; }
-check workers "d['error']['code'] == 'query.invalid_argument' and '--remote-workers' in d['error']['message']" "pool index --remote-workers=-1 was not refused as an invalid argument"
 
 # A watcher works from the sources the index names at each pass: a folder removed while it runs stays gone,
 # and one added meanwhile is read. A third index of its own, one image a folder.
