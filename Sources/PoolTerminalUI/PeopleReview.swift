@@ -277,7 +277,7 @@ public struct PeopleReview: Sendable {
             // The id someone only Photos named goes by is the record's own after the save.
             let who = person.map { _ in outcome.person ?? name } ?? name
             let first = person == nil ? "pool people name \(group) \(Argv.quoted(name))" : "pool people merge \(group) --into \(Argv.quoted(who))"
-            return [first] + removed.map { "pool people remove-face \($0) --from \(Argv.quoted(who))" }
+            return [first] + removed.map { "pool people remove-face \($0) --person \(Argv.quoted(who))" }
         }) { desk throws(PoolError) in
             if let person { return try desk.merge([group], into: person, without: removed, seen: seen) }
             return try desk.name(group, as: name, without: removed, seen: seen)

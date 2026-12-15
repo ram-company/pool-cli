@@ -7,7 +7,23 @@ public enum TemporaryFolders: Sendable {
     public static let reviewSheets = "pool-review-"
     /// Copies of face models `pool bench --faces` measures.
     public static let faceBench = "pool-face-bench-"
-    public static let prefixes = [reviewSheets, faceBench]
+    /// The pictures a face connector's session hands its program.
+    public static let connectorPictures = "pool-faces-"
+    /// The generated photos `pool bench --background` keeps between runs.
+    public static let backgroundBench = "pool-bench-background"
+    public static let prefixes = [reviewSheets, faceBench, connectorPictures, backgroundBench]
+
+    /// A folder named `<prefix><pid>-…` whose process ended without removing it (a crash, a kill): removed by
+    /// the next process that writes such folders.
+    public static func removeLeftovers(_ prefix: String) {
+        let manager = FileManager.default
+        let folder = manager.temporaryDirectory
+        for name in (try? manager.contentsOfDirectory(atPath: folder.path)) ?? [] where name.hasPrefix(prefix) {
+            let owner = name.dropFirst(prefix.count).split(separator: "-").first.flatMap { pid_t($0) }
+            if let owner, owner == getpid() || kill(owner, 0) == 0 || errno == EPERM { continue }
+            try? manager.removeItem(at: folder.appending(path: name))
+        }
+    }
 }
 
 /// How `pool uninstall` treats one entry pool wrote, recognised by name or by what is inside.

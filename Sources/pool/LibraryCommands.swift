@@ -46,7 +46,7 @@ func runChange(_ action: LibraryDesk.Action, photos ids: [String] = [], _ change
         }
         guard format == .table else { return print(Output.envelope("pool.change/1", report, next: next)) }
         print(Output.terminalSafe(report.message))
-        // Printed whole however long: pool keeps no record of what it changed.
+        // Printed whole however long; `pool changes` keeps the same commands.
         if !report.undo.isEmpty { print((["To take it back:"] + report.undo.map(Output.terminalSafe)).joined(separator: "\n")) }
         printNext(next)
     }
@@ -78,7 +78,7 @@ struct ChangesCommand: AsyncParsableCommand {
             let shown = Array(all.reversed().dropFirst(offset).prefix(limit))
             let stamp = ISO8601DateFormatter()
             let more = Next.page(offset: offset, shown: shown.count, of: all.count, "changes")
-            printList("pool.changes/1", shown, totalCount: all.count, more: more, format: format, id: { stamp.string(from: $0.date) }) {
+            printList("pool.changes/1", shown, totalCount: all.count, more: more, format: format, id: \.id) {
                 if all.isEmpty { printError("pool has changed nothing in the library yet.\n") }
                 for entry in shown {
                     print("\(stamp.string(from: entry.date))  \(entry.state.rawValue)  \(entry.change)  \(Output.terminalSafe(entry.message))")

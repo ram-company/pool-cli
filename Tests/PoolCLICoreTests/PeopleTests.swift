@@ -657,6 +657,9 @@ import Testing
         let two = try world.desk.sheetFaces(for: [group, try world.group(of: 2)], count: 3)
         #expect(two.map(\.row.label).first == "\(group) 1")
         #expect(#expect(throws: PoolError.self) { _ = try world.desk.sheetFaces(for: ["g404"]) }?.code == "query.unknown_group")
+        // Two faces each at least: past 24 targets some would name cells the sheet does not have.
+        #expect(try world.desk.sheetFaces(for: Array(repeating: group, count: 24)).count <= Images.maximumSheetCount)
+        #expect(#expect(throws: PoolError.self) { _ = try world.desk.sheetFaces(for: Array(repeating: group, count: 25)) }?.code == "query.invalid_argument")
     }
 
     @Test func aSecondReadKeepsEachFacesRowAndASecondModelsVectorsStayApart() throws {

@@ -11,7 +11,7 @@ import Testing
           {"type":"Feature","properties":{"name":"Lot"},"geometry":{"type":"Polygon","coordinates":[[[0,0],[0,1],[1,1],[1,0],[0,0]]]}}
         ]}
         """
-        let areas = try AreaFile.geoJSON(Data(json.utf8), radius: 100)
+        let areas = try AreaFile.geoJSONCollection(Data(json.utf8), radius: 100).areas
         #expect(areas.count == 3)
         #expect(areas[0].shape == .circle(center: Coordinate(latitude: 39.9543, longitude: -75.1652), radius: 100))
         #expect(areas[1].shape == .circle(center: Coordinate(latitude: 39.9, longitude: -75.0), radius: 40))
@@ -20,7 +20,7 @@ import Testing
     }
 
     @Test func csvSkipsAHeaderRow() throws {
-        let areas = try AreaFile.csv("lat,lon,name\n39.95,-75.16,Love Park\n", radius: 80)
+        let areas = try AreaFile.csvCollection("lat,lon,name\n39.95,-75.16,Love Park\n", radius: 80).areas
         #expect(areas == [Area(name: "Love Park", shape: .circle(center: Coordinate(latitude: 39.95, longitude: -75.16), radius: 80))])
     }
 }

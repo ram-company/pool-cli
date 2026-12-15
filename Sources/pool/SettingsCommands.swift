@@ -1,5 +1,4 @@
 import ArgumentParser
-import AsyncAlgorithms
 import Darwin
 import Foundation
 import PoolCLICore
@@ -189,6 +188,8 @@ struct ConfigCommand: AsyncParsableCommand {
                 var config = try PoolSettings.load()
                 try config.set(key, to: value)
                 try config.save()
+                // The service resolved its model when it started, as `pool models use` knows.
+                if key == "search.model" { ServiceCommand.restartIfLoaded() }
                 printDone("\(key) = \(value)", format: format)
             }
         }
@@ -206,6 +207,7 @@ struct ConfigCommand: AsyncParsableCommand {
                 var config = try PoolSettings.load()
                 try config.set(key, to: nil)
                 try config.save()
+                if key == "search.model" { ServiceCommand.restartIfLoaded() }
                 printDone("\(key) is back to its default.", format: format)
             }
         }

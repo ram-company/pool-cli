@@ -625,23 +625,6 @@ public enum PoolError: Error, Sendable, Hashable {
         }
     }
 
-    /// At a model boundary: a `PoolError` keeps its own code and hint, a cancellation stays one,
-    /// and anything else is the model failing to load or run.
-    static func loadFailure(_ error: any Error) -> PoolError {
-        switch error {
-        case let error as PoolError: error
-        case let error as SourceError: PoolError(error)
-        case let error as PeopleError: PoolError(error)
-        case let error as FaceModelError: PoolError(error)
-        case let error as QueryError: PoolError(error)
-        case let error as PlacesError: PoolError(error)
-        case let error as ModelError: PoolError(error)
-        case let error as IndexError: PoolError(error)
-        case is CancellationError: .cancelled
-        default: .model(.loadFailed(error.localizedDescription))
-        }
-    }
-
     /// Maps any error at a boundary into `PoolError`, keeping cancellation as a case.
     public static func wrap(_ error: any Error) -> PoolError {
         switch error {

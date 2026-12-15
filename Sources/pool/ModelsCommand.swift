@@ -1,5 +1,4 @@
 import ArgumentParser
-import AsyncAlgorithms
 import Darwin
 import Foundation
 @_spi(PoolCLI) import PoolCLICore
