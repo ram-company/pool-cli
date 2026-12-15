@@ -4,8 +4,8 @@ set -euo pipefail
 pool="$1"
 work="$2"
 
-# Seconds per call. With each call's 10 s of grace these sum to 2,110 s, which must stay under the
-# end-to-end step's timeout-minutes in .github/workflows/sdk-cli.yml (36 min, 2,160 s), so the script names the hang.
+# Seconds per call. With each call's 10 s of grace these sum to 2,620 s, which must stay under the
+# end-to-end step's timeout-minutes in .github/workflows/ci.yml (45 min, 2,700 s), so the script names the hang.
 images_deadline=120
 version_deadline=30
 sources_deadline=30
@@ -19,6 +19,7 @@ telemetry_status_deadline=15
 pipe_deadline=15
 kill_deadline=120
 resume_deadline=300
+watch_deadline=120
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 images="$work/images"
@@ -218,6 +219,51 @@ check resumed "d['data']['index']['failed'] == 0 and d['data']['index']['progres
 # The files are as they were, so the rest is all there is to embed: a pass that started over would embed every image again.
 check resumed "d['data']['index']['embedded'] == $total - $committed" "the pass after the kill did not embed exactly the $((total - committed)) images the killed pass left"
 check resumed "d['data']['index']['progress']['embedded'] == d['data']['index']['progress']['total'] == $total" "the pass after the kill did not finish the index"
+
+# A watcher works from the sources the index names at each pass: a folder removed while it runs stays gone,
+# and one added meanwhile is read. A third index of its own, one image a folder.
+export POOL_DATABASE="$work/watched/index.sqlite"
+for folder in red-circle blue-square green-triangle; do
+  mkdir -p "$work/watched/$folder" && cp "$images/$folder.png" "$work/watched/$folder/"
+done
+run_pool "$sources_deadline" watched-add-1 sources add "$work/watched/red-circle"
+run_pool "$sources_deadline" watched-add-2 sources add "$work/watched/blue-square"
+# The names of the files the index holds, sorted, on one line.
+indexed() {
+  "$pool" search --sort newest --partial --format ids < /dev/null 2> /dev/null | sed 's|.*/||' | sort | tr '\n' ' ' | sed 's/ $//'
+}
+# Waits until the index holds exactly the files named, and prints what it holds when the wait ends.
+indexed_until() {
+  local held=""
+  for _ in $(seq 1 $((watch_deadline * 5))); do
+    held="$(indexed)"
+    [[ "$held" == "$1" ]] && break
+    kill -0 "$group" 2> /dev/null || break
+    sleep 0.2
+  done
+  echo "$held"
+}
+perl -e 'setpgrp(0, 0); exec @ARGV' "$pool" index --watch --interval 2 < /dev/null > "$out/watched.json" 2> "$out/watched.err" &
+group=$!
+first="$(indexed_until "blue-square.png red-circle.png")"
+after="$first"
+if [[ "$first" == "blue-square.png red-circle.png" ]]; then
+  gone="$(python3 -c "import json, sys; print(next(i['id'] for i in json.load(sys.stdin)['data']['items'] if i['id'].endswith('/blue-square')))" < <("$pool" sources --format json < /dev/null))"
+  # `pool sources remove` does not wait for a pass that is running: it is tried again.
+  for _ in $(seq 1 20); do
+    bounded "$sources_deadline" "$pool" sources remove "$gone" < /dev/null > "$out/watched-remove.json" 2> "$out/watched-remove.err" && break
+    grep -q '"indexing.busy"' "$out/watched-remove.json" || break
+    sleep 0.5
+  done
+  bounded "$sources_deadline" "$pool" sources add "$work/watched/green-triangle" < /dev/null > "$out/watched-add-3.json" 2> "$out/watched-add-3.err" || true
+  after="$(indexed_until "green-triangle.png red-circle.png")"
+fi
+kill -TERM -"$group" 2> /dev/null || true
+wait "$group" 2> /dev/null || true
+[[ "$first" == "blue-square.png red-circle.png" ]] || { cat "$out/watched.err" >&2; fail "the watcher did not index its two folders within ${watch_deadline} s: the index holds '$first'"; }
+[[ "$after" == "green-triangle.png red-circle.png" ]] || { cat "$out/watched.err" "$out/watched-remove.err" "$out/watched-add-3.err" >&2; fail "a watcher whose folder was removed and another added holds '$after' after ${watch_deadline} s, not the kept and the added folder's images"; }
+run_pool "$sources_deadline" watched-sources sources
+check watched-sources "sorted(i['id'].rsplit('/', 1)[-1] for i in d['data']['items']) == ['green-triangle', 'red-circle']" "the watcher brought back a source that was removed"
 export POOL_DATABASE="$work/data/index.sqlite"
 
 if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
