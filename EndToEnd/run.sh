@@ -4,7 +4,7 @@ set -euo pipefail
 pool="$1"
 work="$2"
 
-# Seconds per call. With each call's 10 s of grace these sum to 2,620 s, which must stay under the
+# Seconds per call. With each call's 10 s of grace these sum to 2,645 s, which must stay under the
 # end-to-end step's timeout-minutes in .github/workflows/ci.yml (45 min, 2,700 s), so the script names the hang.
 images_deadline=120
 version_deadline=30
@@ -219,6 +219,12 @@ check resumed "d['data']['index']['failed'] == 0 and d['data']['index']['progres
 # The files are as they were, so the rest is all there is to embed: a pass that started over would embed every image again.
 check resumed "d['data']['index']['embedded'] == $total - $committed" "the pass after the kill did not embed exactly the $((total - committed)) images the killed pass left"
 check resumed "d['data']['index']['progress']['embedded'] == d['data']['index']['progress']['total'] == $total" "the pass after the kill did not finish the index"
+
+# A number a pass cannot run with is refused as the line is read: `--remote-workers=-1` once ended the pass in a trap.
+refused=0
+bounded "$pipe_deadline" "$pool" index --remote-workers=-1 < /dev/null > "$out/workers.json" 2> "$out/workers.err" || refused=$?
+[[ "$refused" -eq 64 ]] || { cat "$out/workers.err" >&2; fail "pool index --remote-workers=-1 exited with $refused, not 64"; }
+check workers "d['error']['code'] == 'query.invalid_argument' and '--remote-workers' in d['error']['message']" "pool index --remote-workers=-1 was not refused as an invalid argument"
 
 # A watcher works from the sources the index names at each pass: a folder removed while it runs stays gone,
 # and one added meanwhile is read. A third index of its own, one image a folder.
