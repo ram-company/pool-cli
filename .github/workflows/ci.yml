@@ -70,7 +70,7 @@ jobs:
       # run.sh's per-call deadlines are sized to finish inside this timeout; change them together.
       - name: Run the release binary end to end
         id: e2e
-        timeout-minutes: 45
+        timeout-minutes: 50
         env:
           E2E_DIR: ${{ runner.temp }}/pool-e2e
         run: EndToEnd/run.sh "$PWD/.build/release/pool" "$E2E_DIR"

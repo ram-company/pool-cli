@@ -4,8 +4,10 @@ set -euo pipefail
 pool="$1"
 work="$2"
 
-# Seconds per call. With each call's 10 s of grace these sum to 2,645 s, which must stay under the
-# end-to-end step's timeout-minutes in .github/workflows/ci.yml (45 min, 2,700 s), so the script names the hang.
+# Seconds per call, and per polling loop for kill and watch (each of those can overrun by one poll and its grace).
+# With each call's 10 s of grace these sum to 2,645 s; the retried removal's loop adds 120 s and the four loops'
+# overruns 100 s, 2,865 s in all, which must stay under the end-to-end step's timeout-minutes in
+# .github/workflows/ci.yml (50 min, 3,000 s), so the script names the hang.
 images_deadline=120
 version_deadline=30
 sources_deadline=30
@@ -20,6 +22,7 @@ pipe_deadline=15
 kill_deadline=120
 resume_deadline=300
 watch_deadline=120
+poll_deadline=10
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 images="$work/images"
@@ -207,8 +210,9 @@ run_pool "$sources_deadline" killed-sources sources add "$copies"
 perl -e 'setpgrp(0, 0); exec @ARGV' "$pool" index < /dev/null > "$out/killed.json" 2> "$out/killed.err" &
 group=$!
 embedded=0
-for _ in $(seq 1 $((kill_deadline * 5))); do
-  embedded="$("$pool" status --format json < /dev/null 2> /dev/null | python3 -c "import json, sys; print(json.load(sys.stdin)['data']['index']['embedded'])" 2> /dev/null || echo 0)"
+stop_at=$((SECONDS + kill_deadline))
+while (( SECONDS < stop_at )); do
+  embedded="$(bounded "$poll_deadline" "$pool" status --format json < /dev/null 2> /dev/null | python3 -c "import json, sys; print(json.load(sys.stdin)['data']['index']['embedded'])" 2> /dev/null || echo 0)"
   [[ "$embedded" -gt 0 ]] && break
   kill -0 "$group" 2> /dev/null || break
   sleep 0.2
@@ -236,12 +240,12 @@ run_pool "$sources_deadline" watched-add-1 sources add "$work/watched/red-circle
 run_pool "$sources_deadline" watched-add-2 sources add "$work/watched/blue-square"
 # The names of the files the index holds, sorted, on one line.
 indexed() {
-  "$pool" search --sort newest --partial --format ids < /dev/null 2> /dev/null | sed 's|.*/||' | sort | tr '\n' ' ' | sed 's/ $//'
+  bounded "$poll_deadline" "$pool" search --sort newest --partial --format ids < /dev/null 2> /dev/null | sed 's|.*/||' | sort | tr '\n' ' ' | sed 's/ $//'
 }
 # Waits until the index holds exactly the files named, and prints what it holds when the wait ends.
 indexed_until() {
-  local held=""
-  for _ in $(seq 1 $((watch_deadline * 5))); do
+  local held="" stop_at=$((SECONDS + watch_deadline))
+  while (( SECONDS < stop_at )); do
     held="$(indexed)"
     [[ "$held" == "$1" ]] && break
     kill -0 "$group" 2> /dev/null || break
@@ -256,7 +260,8 @@ after="$first"
 if [[ "$first" == "blue-square.png red-circle.png" ]]; then
   gone="$(python3 -c "import json, sys; print(next(i['id'] for i in json.load(sys.stdin)['data']['items'] if i['id'].endswith('/blue-square')))" < <("$pool" sources --format json < /dev/null))"
   # `pool sources remove` does not wait for a pass that is running: it is tried again.
-  for _ in $(seq 1 20); do
+  stop_at=$((SECONDS + watch_deadline))
+  while (( SECONDS < stop_at )); do
     bounded "$sources_deadline" "$pool" sources remove "$gone" < /dev/null > "$out/watched-remove.json" 2> "$out/watched-remove.err" && break
     grep -q '"indexing.busy"' "$out/watched-remove.json" || break
     sleep 0.5
@@ -264,10 +269,23 @@ if [[ "$first" == "blue-square.png red-circle.png" ]]; then
   bounded "$sources_deadline" "$pool" sources add "$work/watched/green-triangle" < /dev/null > "$out/watched-add-3.json" 2> "$out/watched-add-3.err" || true
   after="$(indexed_until "green-triangle.png red-circle.png")"
 fi
+# SIGTERM (launchd's stop, `timeout`) ends a watcher as Ctrl-C does: its wait is cancelled, a JSON reader gets the
+# cancelled error, and the exit is the signal's own 143.
 kill -TERM -"$group" 2> /dev/null || true
-wait "$group" 2> /dev/null || true
+stopped=0
+wait "$group" 2> /dev/null || stopped=$?
 [[ "$first" == "blue-square.png red-circle.png" ]] || { cat "$out/watched.err" >&2; fail "the watcher did not index its two folders within ${watch_deadline} s: the index holds '$first'"; }
 [[ "$after" == "green-triangle.png red-circle.png" ]] || { cat "$out/watched.err" "$out/watched-remove.err" "$out/watched-add-3.err" >&2; fail "a watcher whose folder was removed and another added holds '$after' after ${watch_deadline} s, not the kept and the added folder's images"; }
+[[ "$stopped" -eq 143 ]] || { cat "$out/watched.err" >&2; fail "the watcher stopped by SIGTERM exited with $stopped, not 143"; }
+python3 - "$out/watched.json" <<'PY' || fail "the watcher stopped by SIGTERM did not end its output with the cancelled error document"
+import json, sys
+text = open(sys.argv[1]).read()
+decoder, at, last = json.JSONDecoder(), 0, None
+while at < len(text.rstrip()):
+    while text[at].isspace(): at += 1
+    last, at = decoder.raw_decode(text, at)
+sys.exit(0 if last and last.get("schema") == "pool.error/1" and last["error"]["code"] == "cancelled" else 1)
+PY
 run_pool "$sources_deadline" watched-sources sources
 check watched-sources "sorted(i['id'].rsplit('/', 1)[-1] for i in d['data']['items']) == ['green-triangle', 'red-circle']" "the watcher brought back a source that was removed"
 export POOL_DATABASE="$work/data/index.sqlite"

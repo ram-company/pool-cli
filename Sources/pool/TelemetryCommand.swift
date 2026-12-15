@@ -21,8 +21,14 @@ enum RunRecord {
     private static func parsedOrAsked(_ exitCode: Int32) -> Bool { exitCode != ExitCode.validationFailure.rawValue }
 
     /// The commands that leave nothing: telemetry's own, since a send must not queue the next send,
-    /// and uninstall, which must not write back the file it just removed or said it would.
-    private static let silent: Set<String> = ["telemetry", "uninstall"]
+    /// uninstall, which must not write back the file it just removed or said it would, and the timing runs
+    /// an install starts, which are pool's own processes and would also show the notice to a stderr nobody reads.
+    private static let silent: Set<[String]> = [["telemetry"], ["uninstall"], ["models", "time-text"]]
+
+    /// Whether a run of the command these words name is recorded at all.
+    static func records(_ words: [String]) -> Bool {
+        !silent.contains { words.starts(with: $0) }
+    }
 
     /// Records this run as it ends. `command` is the command the parser settled on, nil for a line it
     /// refused: that line's words may be anything, so its options are left out. Nothing here may fail
@@ -33,7 +39,7 @@ enum RunRecord {
         // The debug print shows what would be recorded even where nothing is, a CI run included: it is
         // how anyone, and the end-to-end run, checks that an event holds nothing that was typed.
         let debug = ProcessInfo.processInfo.environment["POOL_TELEMETRY_DEBUG"].map { !$0.isEmpty && $0 != "0" } ?? false
-        guard !silent.contains(words.first ?? ""), debug || off == nil else { return }
+        guard records(Array(words)), debug || off == nil else { return }
         // A fixed width: the help is read, not shown, and the renderer has no room in a very narrow terminal.
         // Help is every command's and --version is pool's own; both end the parse before there is a command to ask.
         let builtIn: Set<String> = words.isEmpty ? ["--help", "--version"] : ["--help"]

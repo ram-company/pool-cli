@@ -193,4 +193,21 @@ import Testing
         let alone = searchPage(results, rows: [], offset: 0, arguments: ["search", "--person", "me", "--alone", "--screenshot"], understood: nil, more: []).next
         #expect(alone.map(\.command) == ["pool index --people --screenshot"])
     }
+
+    /// An install starts `models time-text` once per compute unit: those are pool's own processes, not uses.
+    @Test func theRunsPoolStartsItselfRecordNothing() {
+        #expect(!RunRecord.records(["models", "time-text"]))
+        #expect(!RunRecord.records(["telemetry", "flush"]))
+        #expect(RunRecord.records(["models", "install"]) && RunRecord.records(["search"]))
+    }
+
+    /// A command run without the relaunch would ask for Photos or Full Disk Access as the terminal, not as Pool CLI.
+    @Test func onlyCommandsThatReadNoPhotosSkipTheRelaunch() {
+        let names = Set(commands().map { $0.path.split(separator: " ").dropFirst().first.map(String.init) ?? "" })
+        for name in Pool.needsNoPrivacyGrant where !name.hasPrefix("-") && name != "help" { #expect(names.contains(name), "\(name)") }
+        for name in ["index", "export", "sheet", "show", "doctor", "permissions", "people", "albums", "delete", "bench", "areas", "label"] {
+            #expect(Pool.ownsPrivacyGrants(name), "\(name)")
+        }
+        #expect(!Pool.ownsPrivacyGrants(nil) && !Pool.ownsPrivacyGrants("search") && !Pool.ownsPrivacyGrants("--version"))
+    }
 }

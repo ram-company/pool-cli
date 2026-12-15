@@ -27,7 +27,7 @@ extension PeopleCommand {
 
         func run() async throws {
             let format = output.resolved
-            try await runCommand(format: format) { [images, minFaces, same] () throws(PoolError) in
+            try await runCommand(format: format, endSignals: false) { [images, minFaces, same] () throws(PoolError) in
                 guard isatty(STDIN_FILENO) == 1, isatty(STDOUT_FILENO) == 1 else { throw .people(.noTerminal) }
                 let forced = images == "auto" ? nil : TerminalImages.Mode(rawValue: images)
                 guard images == "auto" || forced != nil else { throw .query(.invalidArgument("--images is auto, kitty, iterm, blocks or none.")) }
@@ -91,16 +91,6 @@ private let sheetFolderPrefix = TemporaryFolders.reviewSheets
 private func removeSheets() {
     if let sheetFolder { try? FileManager.default.removeItem(at: sheetFolder) }
     sheetFolder = nil
-}
-
-/// A review that crashed could not remove its sheets: the next one does, for every review that is no longer running.
-private func removeLeftoverSheets() {
-    let folder = FileManager.default.temporaryDirectory
-    for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [] where name.hasPrefix(sheetFolderPrefix) {
-        let owner = name.dropFirst(sheetFolderPrefix.count).split(separator: "-").first.flatMap { pid_t($0) }
-        if let owner, owner == getpid() || kill(owner, 0) == 0 || errno == EPERM { continue }
-        try? FileManager.default.removeItem(at: folder.appending(path: name))
-    }
 }
 
 private func emit(_ text: StaticString) {
@@ -188,7 +178,8 @@ private final class ReviewScreen {
         stopRequested.store(false, ordering: .relaxed)
         windowChanged.store(false, ordering: .relaxed)
         _ = (restoreSequence.utf8CodeUnitCount, TerminalImages.kittyFreeAll.utf8CodeUnitCount)
-        removeLeftoverSheets()
+        // A review that crashed could not remove its sheets: the next one does.
+        TemporaryFolders.removeLeftovers(sheetFolderPrefix)
         // Handlers first, raw mode after: `exit` from anywhere, a crash or a kill must never find
         // the terminal raw with nobody to put it back. They only write and restore.
         atexit {
