@@ -76,10 +76,6 @@ extension Models {
     public static var directory: URL { directory(in: PoolData.directory) }
     public static var isInstalled: Bool { isInstalled(in: PoolData.directory) }
 
-    static func activate() throws(PoolError) {
-        do throws(ModelError) { try activate(in: PoolData.directory) } catch { throw PoolError(error) }
-    }
-
     public static func install(progress: @Sendable (Int64, Int64) -> Void = { _, _ in }) async throws(PoolError) {
         do throws(ModelError) { try await install(in: PoolData.directory, downloader: URLSessionDownloader(), progress: progress) } catch { throw PoolError(error) }
     }
@@ -559,6 +555,9 @@ public struct PoolSettings: Codable, Sendable, Equatable {
 
     /// What a hand-written file can get wrong beyond its shape.
     private func check(file: URL) throws(PoolError) {
+        if let encoders = search?.encoders, !(1...3).contains(encoders) {
+            throw .config("\(file.path) is not valid: search.encoders is 1, 2 or 3.")
+        }
         for entry in providers ?? [] {
             guard Self.isPlainID(entry.id) else { throw Self.badID("providers", entry.id, file) }
             let isBuiltIn = Provider.builtIn.contains { $0.id == entry.id }
@@ -633,7 +632,11 @@ public struct PoolSettings: Codable, Sendable, Equatable {
         let parts = key.split(separator: ".").map(String.init)
         switch parts.count == 3 && parts[0] == "providers" ? "providers" : key {
         case "search.model":
-            if let value { _ = try SearchModel.named(value) }
+            // The built-in model installs itself on the next `pool index`; any other is used only once installed.
+            if let value {
+                let model = try SearchModel.named(value)
+                guard model.isBuiltIn || model.isInstalled else { throw PoolError.model(.notInstalled(model.id)) }
+            }
             search = Search(model: value, encoders: search?.encoders)
         case "search.encoders":
             let count = try value.map { text throws(PoolError) in

@@ -1,7 +1,8 @@
 import Darwin
 internal import Foundation
 
-/// A file only its owner reads, replaced whole: what the keys, the change log and the usage counts are written with.
+/// A file only its owner reads, replaced whole: what the keys and the usage counts are written with. The change log
+/// locks and writes its own file and shares only `keepPrivate`.
 enum PrivateFile {
     static let partialSuffix = ".partial"
 

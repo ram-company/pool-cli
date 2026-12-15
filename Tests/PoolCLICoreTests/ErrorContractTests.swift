@@ -139,32 +139,26 @@ import Testing
         }
         func row(_ error: QueryError, was: PoolError, _ code: String, _ exit: Int32, hint: String? = nil) -> Row {
             #expect(PoolError.wrap(error) == PoolError(error))
-            #expect(PoolError.loadFailure(error) == PoolError(error))
             return Row(label: label(error), mapped: PoolError(error), was: was, code: code, exit: exit, hint: hint)
         }
         func row(_ error: PlacesError, was: PoolError, _ code: String, _ exit: Int32, hint: String? = nil) -> Row {
             #expect(PoolError.wrap(error) == PoolError(error))
-            #expect(PoolError.loadFailure(error) == PoolError(error))
             return Row(label: label(error), mapped: PoolError(error), was: was, code: code, exit: exit, hint: hint)
         }
         func row(_ error: ModelError, was: PoolError, _ code: String, _ exit: Int32, hint: String? = nil) -> Row {
             #expect(PoolError.wrap(error) == PoolError(error))
-            #expect(PoolError.loadFailure(error) == PoolError(error))
             return Row(label: label(error), mapped: PoolError(error), was: was, code: code, exit: exit, hint: hint)
         }
         func row(_ error: FaceModelError, was: PoolError, _ code: String, _ exit: Int32, hint: String? = nil) -> Row {
             #expect(PoolError.wrap(error) == PoolError(error))
-            #expect(PoolError.loadFailure(error) == PoolError(error))
             return Row(label: label(error), mapped: PoolError(error), was: was, code: code, exit: exit, hint: hint)
         }
         func row(_ error: SourceError, was: PoolError, _ code: String, _ exit: Int32, hint: String? = nil) -> Row {
             #expect(PoolError.wrap(error) == PoolError(error))
-            #expect(PoolError.loadFailure(error) == PoolError(error))
             return Row(label: label(error), mapped: PoolError(error), was: was, code: code, exit: exit, hint: hint)
         }
         func row(_ error: PeopleError, was: PoolError, _ code: String, _ exit: Int32, hint: String? = nil) -> Row {
             #expect(PoolError.wrap(error) == PoolError(error))
-            #expect(PoolError.loadFailure(error) == PoolError(error))
             return Row(label: label(error), mapped: PoolError(error), was: was, code: code, exit: exit, hint: hint)
         }
         let allow = "In System Settings > Privacy & Security > Photos, turn on full access for Pool CLI; the person at the Mac must do it."
@@ -295,7 +289,6 @@ import Testing
             let mapped = PoolError(row.error)
             #expect(mapped == row.was, "\(label(row.error))")
             #expect(PoolError.wrap(row.error) == mapped)
-            #expect(PoolError.loadFailure(row.error) == mapped)
             #expect(mapped.code == row.code, "\(label(row.error))")
             #expect(mapped.exitCode == row.exit, "\(label(row.error))")
         }
@@ -341,13 +334,13 @@ import Testing
         #expect(reported { _ = try Coordinate(parsing: "91,0") } == .query(.invalidRegion("91.0,0.0 is not on Earth")))
         #expect(reported { _ = try BoundingBox(parsing: "1,2,3") } == .query(.invalidRegion("expected south,west,north,east, got 1,2,3")))
         #expect(reported { _ = try BoundingBox(parsing: "3,0,1,1") } == .query(.invalidRegion("south must be below north and west left of east")))
-        #expect(reported { _ = try AreaFile.csv("lat,lon\nx,y\n", radius: 10) } == .query(.invalidAreas("line 2 is not lat,lon[,name]")))
-        #expect(reported { _ = try AreaFile.csv("1,2\n91,0\n", radius: 10) } == .query(.invalidRegion("91.0,0.0 is not on Earth")))
-        #expect(reported { _ = try AreaFile.geoJSON(Data("[1]".utf8), radius: 10) } == .query(.invalidAreas("expected a GeoJSON object")))
-        #expect(reported { _ = try AreaFile.geoJSON(Data("{".utf8), radius: 10) }?.code == "query.invalid_areas")
-        #expect(reported { _ = try AreaFile.geoJSON(Data(#"{"type":"Point","coordinates":[1]}"#.utf8), radius: 10) }
+        #expect(reported { _ = try AreaFile.csvCollection("lat,lon\nx,y\n", radius: 10) } == .query(.invalidAreas("line 2 is not lat,lon[,name]")))
+        #expect(reported { _ = try AreaFile.csvCollection("1,2\n91,0\n", radius: 10) } == .query(.invalidRegion("91.0,0.0 is not on Earth")))
+        #expect(reported { _ = try AreaFile.geoJSONCollection(Data("[1]".utf8), radius: 10) } == .query(.invalidAreas("expected a GeoJSON object")))
+        #expect(reported { _ = try AreaFile.geoJSONCollection(Data("{".utf8), radius: 10) }?.code == "query.invalid_areas")
+        #expect(reported { _ = try AreaFile.geoJSONCollection(Data(#"{"type":"Point","coordinates":[1]}"#.utf8), radius: 10) }
             == .query(.invalidAreas("a position is not [lon, lat]")))
-        #expect(reported { _ = try AreaFile.geoJSON(Data(#"{"type":"Polygon","coordinates":[[[0,0],[1,1]]]}"#.utf8), radius: 10) }
+        #expect(reported { _ = try AreaFile.geoJSONCollection(Data(#"{"type":"Polygon","coordinates":[[[0,0],[1,1]]]}"#.utf8), radius: 10) }
             == .query(.invalidAreas("a polygon needs at least three points")))
         let folder = FileManager.default.temporaryDirectory.appending(path: "pool-areas-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -359,7 +352,6 @@ import Testing
         #expect(missing?.code == "query.invalid_areas" && missing?.message.hasPrefix("Invalid areas file: cannot read \(folder.path)/gone.csv: ") == true)
 
         #expect(reported { _ = try SearchModel.named("nope") } == .model(.unknown("nope")))
-        #expect(reported { try Models.activate() } == .model(.notInstalled("siglip2")))
         let places = reported { _ = try Places.load() }
         #expect(places?.code == "io" && places?.message.hasPrefix("Could not read the place names in \(Places.directory.path): ") == true)
     }

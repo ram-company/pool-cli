@@ -5,9 +5,11 @@ import Testing
 @Suite(.hermetic) struct ConfigTests {
     @Test func settingsAreCheckedAndClearingAProvidersLastValueDropsItsEntry() throws {
         var config = PoolSettings()
-        try config.set("search.model", to: "metaclip2-b16")
+        try config.set("search.model", to: "siglip2")
         try config.set("providers.cloudflare.accountID", to: "abc")
-        #expect(try config.value(for: "search.model") == "metaclip2-b16")
+        #expect(try config.value(for: "search.model") == "siglip2")
+        // As `pool models use` refuses it: search would ask for vectors nothing makes.
+        #expect(throws: PoolError.model(.notInstalled("metaclip2-b16"))) { try config.set("search.model", to: "metaclip2-b16") }
         #expect(try Provider.named("cloudflare", config: config).accountID == "abc")
         #expect(throws: PoolError.model(.unknown("no-such-model"))) { try config.set("search.model", to: "no-such-model") }
         #expect(throws: PoolError.config("search.encoders is 1, 2 or 3.")) { try config.set("search.encoders", to: "9") }
@@ -97,6 +99,7 @@ import Testing
         #"{"providers": [{"id": "x$(id)", "kind": "openAICompatible", "baseURL": "https://mirror.example.com/v1"}]}"#,
         #"{"describers": [{"id": "My VLM", "provider": "ollama", "model": "m"}]}"#,
         #"{"deciders": [{"id": "a;b", "provider": "ollama", "model": "m"}]}"#,
+        #"{"search": {"encoders": 9}}"#,
     ])
     func aFileWhoseProviderAsksForAnothersKeyOrWhoseIdsAreNotPlainNamesIsRefused(file: String) throws {
         let url = temporaryURL("config")

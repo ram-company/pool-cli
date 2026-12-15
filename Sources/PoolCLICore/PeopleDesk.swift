@@ -248,6 +248,9 @@ public struct PeopleDesk: Sendable {
         let current = try current()
         try requireFaces(current)
         guard !targets.isEmpty else { throw .query(.invalidArgument("Give at least one group (g12) or person.")) }
+        guard targets.count <= Images.maximumSheetCount / 2 else {
+            throw .query(.invalidArgument("A sheet shows \(Images.maximumSheetCount) faces, at least two of each: give at most \(Images.maximumSheetCount / 2) groups or people."))
+        }
         let share = max(2, min(count ?? 12, Images.maximumSheetCount / targets.count))
         var rows = [(face: FaceRecord, row: SheetFace)]()
         for text in targets {

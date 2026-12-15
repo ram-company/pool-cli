@@ -128,7 +128,8 @@ public final class ConnectorSession: Sendable {
         guard manager.isExecutableFile(atPath: connector.command.path) else {
             throw .people(.connectorMissing(connector.id, command: connector.command.path))
         }
-        let folder = manager.temporaryDirectory.appending(path: "pool-faces-\(ProcessInfo.processInfo.processIdentifier)-\(UUID().uuidString)")
+        TemporaryFolders.removeLeftovers(TemporaryFolders.connectorPictures)
+        let folder = manager.temporaryDirectory.appending(path: "\(TemporaryFolders.connectorPictures)\(getpid())-\(UUID().uuidString)")
         do {
             try manager.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
             try manager.createDirectory(at: connector.directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])

@@ -1,5 +1,4 @@
 import ArgumentParser
-import AsyncAlgorithms
 import Darwin
 import Foundation
 @_spi(PoolCLI) import PoolCLICore
@@ -578,8 +577,8 @@ struct ServiceCommand: AsyncParsableCommand {
             if output.resolved == .table {
                 print("installed: \(installed), loaded: \(state != .notLoaded), running: \(state == .running), log: \(ServiceCommand.log.path)")
             } else {
-                struct Service: Encodable { let installed: Bool; let loaded: Bool; let log: String }
-                print(Output.envelope("pool.service/1", Service(installed: installed, loaded: state != .notLoaded, log: ServiceCommand.log.path)))
+                struct Service: Encodable { let installed: Bool; let loaded: Bool; let running: Bool; let log: String }
+                print(Output.envelope("pool.service/1", Service(installed: installed, loaded: state != .notLoaded, running: state == .running, log: ServiceCommand.log.path)))
             }
         }
     }
@@ -651,7 +650,7 @@ struct BenchCommand: AsyncParsableCommand {
                 guard (1...100_000).contains(count) else { throw .query(.invalidArgument("--count takes 1 to 100000 photos with --background; got \(count).")) }
                 let report = try await Benchmark.background(
                     photos: count, budgets: budgets, models: PoolData.directory,
-                    scratch: FileManager.default.temporaryDirectory.appending(path: "pool-bench-background")) { Progress.line($0) }
+                    scratch: FileManager.default.temporaryDirectory.appending(path: TemporaryFolders.backgroundBench)) { Progress.line($0) }
                 Progress.finish()
                 print(Output.envelope("pool.bench.background/1", report))
                 return
@@ -768,32 +767,37 @@ struct LabelCommand: AsyncParsableCommand {
                 if Task.isCancelled { throw .cancelled }
                 let page = Array(photos[start..<min(start + 32, photos.count)])
                 let images = try await Images.loadAll(page, longSide: DecisionClient.longSide, moments: [:])
-                let lines = await withTaskGroup(of: Line.self) { group in
+                let answers = await withTaskGroup(of: (line: Line, failure: PoolError?).self) { group in
                     var pending = page.makeIterator()
                     func addNext() {
                         guard let photo = pending.next() else { return }
                         let image = images[photo.id]
                         group.addTask {
-                            guard let image else { return Line(id: photo.id, label: nil, probabilities: [:], inputTokens: nil, error: "the photo could not be loaded") }
+                            guard let image else { return (Line(id: photo.id, label: nil, probabilities: [:], inputTokens: nil, error: "the photo could not be loaded"), nil) }
                             do {
                                 let reply = try await client.ask(
                                     state: "A photo from a person's own photo library.", photo: image,
                                     questions: ["label": .choice(instructions: instructions, labels: choices)])
                                 let answer = reply.answers["label"]
-                                return Line(id: photo.id, label: answer?.choice, probabilities: answer?.probabilities ?? [:], inputTokens: reply.inputTokens, error: nil)
+                                return (Line(id: photo.id, label: answer?.choice, probabilities: answer?.probabilities ?? [:], inputTokens: reply.inputTokens, error: nil), nil)
                             } catch {
-                                return Line(id: photo.id, label: nil, probabilities: [:], inputTokens: nil, error: PoolError.wrap(error).message)
+                                let failure = PoolError.wrap(error)
+                                return (Line(id: photo.id, label: nil, probabilities: [:], inputTokens: nil, error: failure.message), failure)
                             }
                         }
                     }
                     for _ in 0..<max(1, concurrency) { addNext() }
-                    var lines = [Line]()
-                    for await line in group {
-                        lines.append(line)
+                    var answers = [(line: Line, failure: PoolError?)]()
+                    for await answer in group {
+                        answers.append(answer)
                         addNext()
                     }
-                    return lines
+                    return answers
                 }
+                // A decider that failed every photo of a page the same way (not running, a key refused) would fail the rest too.
+                let failures = answers.compactMap(\.failure)
+                if let failure = failures.first, failures.count == answers.count, failures.allSatisfy({ $0 == failure }) { throw failure }
+                let lines = answers.map(\.line)
                 // With the reader gone no further page is sent to the decider: `pool label … | head` asks for no more.
                 if asDocument { document += lines } else if try !printStreamed(lines.map { Output.json($0) + "\n" }.joined()) { break }
                 done += page.count

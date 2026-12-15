@@ -169,7 +169,7 @@ public struct ReviewFrame: Sendable, Hashable {
     }
 
     /// The terminal's own steady bar as the cursor, and its own cursor back.
-    public static let barCursor = "\u{1B}[6 q", ownCursor = "\u{1B}[0 q"
+    public static let barCursor = "\u{1B}[6 q"
 
     /// Puts the terminal's cursor at the insertion point and shows it, or hides it when no name is being typed.
     public func cursor() -> String {

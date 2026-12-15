@@ -35,6 +35,8 @@ import Testing
             try write("index.log", 30, in: locations.logs)
             try write("day.pool.index.plist", 5, in: locations.servicePlist.deletingLastPathComponent())
             try write("pool-review-1-x/sheet.jpg", 40, in: locations.temporary)
+            try write("pool-faces-1-x/face.png", 8, in: locations.temporary)
+            try write("pool-bench-background/1.jpg", 9, in: locations.temporary)
             try write("someone-else/keep.txt", 1, in: locations.temporary)
             try write("Contents/MacOS/pool", 60, in: copy.app)
             try write(InstalledCopy.markerName, 1, in: copy.folder)
@@ -109,6 +111,8 @@ import Testing
         #expect(item(mac.locations.settings)?.bytes == 7)
         #expect(item(mac.locations.logs.appending(path: "index.log"))?.bytes == 30)
         #expect(item(mac.locations.temporary.appending(path: "pool-review-1-x"))?.bytes == 40)
+        #expect(item(mac.locations.temporary.appending(path: "pool-faces-1-x"))?.bytes == 8)
+        #expect(item(mac.locations.temporary.appending(path: "pool-bench-background"))?.bytes == 9)
         #expect(item(mac.locations.temporary.appending(path: "someone-else")) == nil)
         #expect(item(mac.copy.binary.deletingLastPathComponent())?.bytes == 60 && item(mac.copy.app)?.state == .wouldRemove)
         #expect(item(mac.copy.folder)?.state == .wouldRemove)
@@ -116,7 +120,7 @@ import Testing
         #expect(report.items.first { $0.kind == .service }?.bytes == 5)
         let keys = try #require(item(mac.locations.data.appending(path: Keys.fileName))?.bytes)
         #expect(report.items.first { $0.kind == .privacy }?.name == "day.pool.cli")
-        #expect(report.totals.bytes == 360 + keys + 100 + 20 + 7 + 30 + 40 + 60 + 1 + 5)
+        #expect(report.totals.bytes == 360 + keys + 100 + 20 + 7 + 30 + 40 + 8 + 9 + 60 + 1 + 5)
         #expect(report.program.installedCopy)
     }
 
@@ -126,7 +130,8 @@ import Testing
         let report = await mac.uninstall().run()
         #expect(report.applied && report.failure == nil)
         for url in [mac.locations.data, mac.locations.index, mac.locations.settings, mac.locations.logs, mac.locations.servicePlist,
-                    mac.copy.folder, mac.copy.link, mac.locations.temporary.appending(path: "pool-review-1-x")] {
+                    mac.copy.folder, mac.copy.link, mac.locations.temporary.appending(path: "pool-review-1-x"),
+                    mac.locations.temporary.appending(path: "pool-faces-1-x"), mac.locations.temporary.appending(path: "pool-bench-background")] {
             #expect(!mac.exists(url), "\(url.path)")
         }
         #expect(!mac.exists(URL(filePath: mac.locations.index.path + "-wal")) && !mac.exists(URL(filePath: mac.locations.index.path + ".lock")))

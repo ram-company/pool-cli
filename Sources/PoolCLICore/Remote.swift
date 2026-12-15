@@ -59,7 +59,7 @@ final class SameOriginRedirects: NSObject, URLSessionTaskDelegate {
 }
 
 /// JSON over HTTPS with the retries every provider asks for: 429 and 5xx back off, honouring
-/// `Retry-After`; other failures are final.
+/// `Retry-After`, and so do a timeout and a dropped connection; other failures are final.
 enum HTTP {
     static func post(
         _ url: URL, headers: [String: String], json: [String: Any], timeout: TimeInterval = 60,
@@ -100,7 +100,11 @@ enum HTTP {
                 throw error
             } catch {
                 if Task.isCancelled || PoolError.wrap(error) == .cancelled || (error as? URLError)?.code == .cancelled { throw .cancelled }
-                guard attempt < 5 else { throw .model(.remoteFailed(error.localizedDescription)) }
+                // A connection that timed out or dropped may go through again; a host that is not there or refuses will not.
+                let passing: Set<URLError.Code> = [.timedOut, .networkConnectionLost]
+                guard attempt < 5, let code = (error as? URLError)?.code, passing.contains(code) else {
+                    throw .model(.remoteFailed(error.localizedDescription))
+                }
                 wait = .seconds(pow(2, Double(attempt - 1)))
             }
             do {

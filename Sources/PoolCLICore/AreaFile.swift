@@ -21,14 +21,6 @@ public enum AreaFile: Sendable {
         return collection
     }
 
-    static func csv(_ text: String, radius: Double) throws(QueryError) -> [Area] {
-        try csvCollection(text, radius: radius).areas
-    }
-
-    static func geoJSON(_ data: Data, radius: Double) throws(QueryError) -> [Area] {
-        try geoJSONCollection(data, radius: radius).areas
-    }
-
     static func csvCollection(_ text: String, radius: Double) throws(QueryError) -> AreaCollection {
         var areas = [Area](), features = [Data]()
         for (number, line) in text.split(whereSeparator: \.isNewline).enumerated() {

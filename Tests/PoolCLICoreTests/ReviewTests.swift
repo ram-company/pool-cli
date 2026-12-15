@@ -204,7 +204,7 @@ import Testing
         #expect(world.people.load().decisions.count == 2)
         #expect(world.people.load().revision == 1)
         #expect(try world.photos(of: "Anna") == [1: 11])
-        #expect(review.commands == ["pool people name \(first.group.id) Anna", "pool people remove-face \(first.faces[1].row.face) --from Anna"])
+        #expect(review.commands == ["pool people name \(first.group.id) Anna", "pool people remove-face \(first.faces[1].row.face) --person Anna"])
 
         // The next group: ignored with one key. The last: skipped, which writes nothing.
         guard case .who(let second) = review.screen else {
@@ -372,7 +372,7 @@ import Testing
         #expect(try world.photos(of: "Naz") == [1: 12, 2: 9])
         #expect(world.people.load().revision == 1)
         let naz = try #require(world.people.load().people.first)
-        #expect(review.commands == ["pool people merge \(card.group.id) --into \(naz.id)", "pool people remove-face \(card.faces[1].row.face) --from \(naz.id)"])
+        #expect(review.commands == ["pool people merge \(card.group.id) --into \(naz.id)", "pool people remove-face \(card.faces[1].row.face) --person \(naz.id)"])
         #expect(try review.handle(.character("u")) == .newFaces)
         #expect(world.people.load().people.isEmpty)
     }
@@ -606,7 +606,7 @@ import Testing
         #expect(ReviewFieldForm.choose(mode: .kitty, environment: ["TERM_PROGRAM": "WarpTerminal"]) == .halves)
         #expect(ReviewFieldForm.choose(mode: .kitty, environment: ghostty.merging(["TMUX": "1"]) { $1 }) == .halves)
         // The cursor is the terminal's own steady bar while the review runs, and its own again after.
-        #expect(ReviewFrame.barCursor == "\u{1B}[6 q" && ReviewFrame.ownCursor == "\u{1B}[0 q")
+        #expect(ReviewFrame.barCursor == "\u{1B}[6 q")
     }
 
     @Test func thePaletteFollowsTheTerminalsBackground() {

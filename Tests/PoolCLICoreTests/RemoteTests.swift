@@ -37,6 +37,16 @@ extension HTTPTests {
         #expect(error?.isRetrySafe == true)
         #expect(HTTPStub.bodies(host: "down.http.test").count == 5)
     }
+
+    /// Nothing listens (an Ollama that is not running): asking again in 15 s would find the same, so the fix is said now.
+    @Test func aHostThatRefusesTheConnectionFailsAtOnce() async throws {
+        let start = ContinuousClock.now
+        let error = await #expect(throws: PoolError.self) {
+            try await HTTP.post(URL(string: "http://127.0.0.1:9/v1")!, headers: [:], json: [:])
+        }
+        #expect(error?.code == "model.remote_failed")
+        #expect(ContinuousClock.now - start < .seconds(10), "four retries wait 15 s")
+    }
 }
 
 @Suite(.hermetic) struct UploadConsentTests {
