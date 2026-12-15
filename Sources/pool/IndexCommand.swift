@@ -31,7 +31,8 @@ struct IndexCommand: AsyncParsableCommand, Writes {
     @Option(help: ArgumentHelp("Time between passes with --watch.", valueName: "seconds"))
     var interval = 60
 
-    @Option(help: ArgumentHelp("Image encoders: 1 is the Neural Engine alone, 2 adds the GPU, 3 adds the CPU as well. Defaults to `search.encoders` in the settings, else 3.", valueName: "1-3"))
+    // Unconditional: the service's plist gives the number as a word of its own, and `-1` there must not read as an option.
+    @Option(parsing: .unconditional, help: ArgumentHelp("Image encoders: 1 is the Neural Engine alone, 2 adds the GPU, 3 adds the CPU as well. Defaults to `search.encoders` in the settings, else 3.", valueName: "1-3"))
     var encoders: Int?
 
     @Option(help: ArgumentHelp("Concurrent iCloud thumbnail fetches.", valueName: "n"))

@@ -140,9 +140,12 @@ import Testing
     }
 
     /// A service installed with such a number starts `pool index` with it at every login, so the pass must go on.
-    @Test(arguments: ["0", "-1", "4"])
-    func anIndexPassStillRunsWithAnEncoderCountOutsideOneToThree(encoders: String) throws {
-        try IndexCommand.parse(["--watch", "--interval", "600", "--encoders=\(encoders)", "--format", "json"]).checkNumbers()
+    /// The arguments are the plist's own: the number is a word of its own, which for `-1` reads like an option.
+    @Test(arguments: [0, -1, 4])
+    func anIndexPassStillRunsWithAnEncoderCountOutsideOneToThree(encoders: Int) throws {
+        let command = try IndexCommand.parse(["--watch", "--interval", "600", "--encoders", "\(encoders)", "--format", "json"])
+        #expect(command.encoders == encoders)
+        try command.checkNumbers()
     }
 
     /// A sheet of cells without a size was written and reported as done; a size nothing can hold never came back.
