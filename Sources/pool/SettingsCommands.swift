@@ -83,6 +83,8 @@ struct KeysCommand: AsyncParsableCommand {
                     throw .query(.invalidArgument("Pipe the key in, so it never lands in shell history: `pbpaste | pool keys set \(provider.id)`."))
                 }
                 let key = String(decoding: FileHandle.standardInput.readDataToEndOfFile(), as: UTF8.self)
+                // The read does not end on a stop: a key piped in after it is not saved.
+                guard !Task.isCancelled else { throw .cancelled }
                 try Keys.set(key, for: provider)
                 printDone("Stored the \(provider.id) key for \(provider.baseURL.host() ?? "its address") in \(Keys.url.path).", format: format)
             }

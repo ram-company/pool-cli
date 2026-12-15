@@ -11,17 +11,25 @@ public enum TemporaryFolders: Sendable {
     public static let connectorPictures = "pool-faces-"
     /// The generated photos `pool bench --background` keeps between runs.
     public static let backgroundBench = "pool-bench-background"
-    public static let prefixes = [reviewSheets, faceBench, connectorPictures, backgroundBench]
+    public static let prefixes = [reviewSheets, faceBench, connectorPictures]
 
-    /// A folder named `<prefix><pid>-…` whose process ended without removing it (a crash, a kill): removed by
-    /// the next process that writes such folders.
+    /// Whether `name` is one of these folders' names; the bench's folder by its whole name.
+    public static func owns(_ name: String) -> Bool {
+        name == backgroundBench || prefixes.contains { name.hasPrefix($0) }
+    }
+
+    /// A folder named `<prefix><pid>-<UUID>` whose process ended without removing it (a crash, a kill): removed by
+    /// the next process that writes such folders. Anything else of that prefix, a file or a link included, stays.
     public static func removeLeftovers(_ prefix: String) {
         let manager = FileManager.default
         let folder = manager.temporaryDirectory
         for name in (try? manager.contentsOfDirectory(atPath: folder.path)) ?? [] where name.hasPrefix(prefix) {
-            let owner = name.dropFirst(prefix.count).split(separator: "-").first.flatMap { pid_t($0) }
-            if let owner, owner == getpid() || kill(owner, 0) == 0 || errno == EPERM { continue }
-            try? manager.removeItem(at: folder.appending(path: name))
+            let parts = name.dropFirst(prefix.count).split(separator: "-", maxSplits: 1)
+            guard parts.count == 2, let owner = pid_t(parts[0]), UUID(uuidString: String(parts[1])) != nil else { continue }
+            let url = folder.appending(path: name)
+            guard (try? manager.attributesOfItem(atPath: url.path))?[.type] as? FileAttributeType == .typeDirectory else { continue }
+            if owner == getpid() || kill(owner, 0) == 0 || errno == EPERM { continue }
+            try? manager.removeItem(at: url)
         }
     }
 }
@@ -582,7 +590,7 @@ public struct Uninstall: Sendable {
     /// Only a folder with one of pool's prefixes, never a file or a link standing there.
     private static let temporaryEntry: @Sendable (String, URL) -> OwnedEntry? = { name, url in
         let isFolder = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.type] as? FileAttributeType == .typeDirectory
-        return isFolder && TemporaryFolders.prefixes.contains { name.hasPrefix($0) } ? .tree : nil
+        return isFolder && TemporaryFolders.owns(name) ? .tree : nil
     }
 
     /// The licence files, then what the app holds beside its executable, then the executable, each only

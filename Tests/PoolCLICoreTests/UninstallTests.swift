@@ -711,4 +711,22 @@ import Testing
         #expect(!mac.exists(mac.locations.settings.deletingLastPathComponent()))
     }
 
+
+    /// Only a folder in the exact form a session writes, of a process that is gone, is a leftover: a program a
+    /// person keeps under a name with the prefix is theirs.
+    @Test func aLeftoverSweepRemovesOnlyFoldersOfEndedProcesses() throws {
+        let temporary = FileManager.default.temporaryDirectory
+        let prefix = TemporaryFolders.connectorPictures
+        let program = temporary.appending(path: "\(prefix)lab-\(UUID().uuidString)")
+        let ended = temporary.appending(path: "\(prefix)99999999-\(UUID().uuidString)")
+        let running = temporary.appending(path: "\(prefix)\(getpid())-\(UUID().uuidString)")
+        try Data("#!/bin/sh\n".utf8).write(to: program)
+        try FileManager.default.createDirectory(at: ended, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: running, withIntermediateDirectories: true)
+        defer { for url in [program, ended, running] { try? FileManager.default.removeItem(at: url) } }
+        TemporaryFolders.removeLeftovers(prefix)
+        #expect(FileManager.default.fileExists(atPath: program.path))
+        #expect(!FileManager.default.fileExists(atPath: ended.path))
+        #expect(FileManager.default.fileExists(atPath: running.path))
+    }
 }

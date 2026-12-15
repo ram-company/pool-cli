@@ -205,9 +205,10 @@ import Testing
     @Test func onlyCommandsThatReadNoPhotosSkipTheRelaunch() {
         let names = Set(commands().map { $0.path.split(separator: " ").dropFirst().first.map(String.init) ?? "" })
         for name in Pool.needsNoPrivacyGrant where !name.hasPrefix("-") && name != "help" { #expect(names.contains(name), "\(name)") }
-        for name in ["index", "export", "sheet", "show", "doctor", "permissions", "people", "albums", "delete", "bench", "areas", "label"] {
-            #expect(Pool.ownsPrivacyGrants(name), "\(name)")
+        for name in ["index", "export", "sheet", "show", "doctor", "permissions", "people", "albums", "delete", "bench", "areas", "label", "status"] {
+            #expect(Pool.ownsPrivacyGrants([name]), "\(name)")
         }
-        #expect(!Pool.ownsPrivacyGrants(nil) && !Pool.ownsPrivacyGrants("search") && !Pool.ownsPrivacyGrants("--version"))
+        #expect(!Pool.ownsPrivacyGrants([]) && !Pool.ownsPrivacyGrants(["search", "a dog"]) && !Pool.ownsPrivacyGrants(["--version"]))
+        #expect(Pool.ownsPrivacyGrants(["search", "a dog", "--areas", "~/Documents/spots.csv"]) && Pool.ownsPrivacyGrants(["events", "--areas=a.csv"]))
     }
 }
