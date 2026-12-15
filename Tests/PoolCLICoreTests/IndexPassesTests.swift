@@ -1,5 +1,6 @@
 import Foundation
 @_spi(PoolCLI) @testable import PoolCLICore
+import PoolSourcesTesting
 import Testing
 import UniformTypeIdentifiers
 
@@ -26,8 +27,12 @@ import UniformTypeIdentifiers
     }
 
     func pass(_ passes: IndexPasses) async throws -> IndexSummary {
-        try await passes.run(waiting: false) { sources throws(PoolError) in
-            try await fromIndexer { () async throws(IndexingError<PoolError>) in try await indexer.update(sources: sources) }
+        try await passWithProblems(passes).summary
+    }
+
+    func passWithProblems(_ passes: IndexPasses) async throws -> (summary: IndexSummary, leftOut: [SourceProblem]) {
+        try await passes.run(waiting: false) { sources, leftOut throws(PoolError) in
+            (try await fromIndexer { () async throws(IndexingError<PoolError>) in try await indexer.update(sources: sources) }, leftOut)
         }
     }
 
@@ -53,6 +58,57 @@ import UniformTypeIdentifiers
         #expect(try store.sources() == [a.id, c.id])
     }
 
+    /// A folder replaced by a link is read as the folder the link leads to, under that folder's id.
+    @Test func aFolderThatBecameALinkToARemovedOneDoesNotBringItsPhotosBack() async throws {
+        let (a, b) = (try source("a"), try source("b"))
+        let watcher = IndexPasses(store: store, index: index, photoLibrary: nil, every: .milliseconds(10))
+        _ = try await pass(watcher)
+        #expect(try store.removeSource(b.id) == 1)
+        try FileManager.default.removeItem(at: a.root)
+        try FileManager.default.createSymbolicLink(at: a.root, withDestinationURL: b.root)
+
+        let (summary, leftOut) = try await passWithProblems(watcher)
+        #expect(leftOut.map(\.source) == [a.id])
+        #expect(leftOut.first?.message.contains(b.id) == true)
+        #expect(summary.sync.isEmpty)
+        #expect(try indexed() == ["a.png"])
+        // A single pass has nobody to tell later, so it stops.
+        await #expect(throws: PoolError.self) { try await pass(IndexPasses(store: store, index: index, photoLibrary: nil)) }
+        #expect(try indexed() == ["a.png"])
+    }
+
+    /// Photos without access, as before the person answers macOS or after they take the access back.
+    @Test func aWatcherGoesOnWithoutASourceItMayNotReadAndTakesItBackOnceItMay() async throws {
+        let a = try source("a")
+        try store.addSource(PhotoLibrarySource.sourceID)
+        var library = InMemoryAssetSource(id: PhotoLibrarySource.sourceID, failure: .access(.notDetermined))
+        let refused = try await passWithProblems(IndexPasses(store: store, index: index, photoLibrary: library, every: .seconds(3600)))
+        #expect(refused.leftOut.map(\.code) == ["access.not_determined"])
+        #expect(refused.leftOut.map(\.source) == [PhotoLibrarySource.sourceID])
+        #expect(Set(refused.summary.sync.keys) == [a.id])
+        #expect(try store.sources().contains(PhotoLibrarySource.sourceID))
+
+        // `pool index` once, with nobody to try again for: the refusal is the command's answer.
+        await #expect(throws: PoolError.access(.notDetermined)) { try await pass(IndexPasses(store: store, index: index, photoLibrary: library)) }
+
+        library.failure = nil
+        let granted = try await passWithProblems(IndexPasses(store: store, index: index, photoLibrary: library))
+        #expect(granted.leftOut.isEmpty)
+        #expect(Set(granted.summary.sync.keys) == [a.id, PhotoLibrarySource.sourceID])
+    }
+
+    /// The lock goes with the pass however it ends, or one failed pass would keep every later one out.
+    @Test func aPassThatFailsGivesTheLockBackAndTheNextOneRuns() async throws {
+        _ = try source("a")
+        let passes = IndexPasses(store: store, index: index, photoLibrary: nil, every: .milliseconds(10))
+        await #expect(throws: PoolError.cancelled) {
+            try await passes.run(waiting: false) { _, _ throws(PoolError) in throw PoolError.cancelled }
+        }
+        #expect(IndexLock.holder(for: index) == nil)
+        _ = try await pass(passes)
+        #expect(try indexed() == ["a.png"])
+    }
+
     /// `pool index` gives an index without a source the Photos library once, as it starts; a pass never does.
     @Test func aWatcherWhoseLastSourceWasRemovedBringsNothingBack() async throws {
         let a = try source("a")
@@ -67,7 +123,7 @@ import UniformTypeIdentifiers
     /// Between passes the lock is free, so `pool sources remove` and another `pool index` get their turn.
     @Test func theIndexLockIsHeldForAPassAndFreeAfterIt() async throws {
         let passes = IndexPasses(store: store, index: index, photoLibrary: nil)
-        let holder = try await passes.run(waiting: false) { _ in IndexLock.holder(for: index) }
+        let holder = try await passes.run(waiting: false) { _, _ in IndexLock.holder(for: index) }
         #expect(holder == getpid())
         #expect(IndexLock.holder(for: index) == nil)
     }

@@ -172,10 +172,10 @@ struct IndexCommand: AsyncParsableCommand, Writes {
                 }
                 // The lock and the sources are per pass: another `pool index` (say with --videos) runs between the service's passes.
                 // On-demand jobs and the service wait out another indexer's pass rather than failing.
-                let (summary, creatorSummary, textSummary, describeSummary, peopleSummary, videoSummary) = try await passes.run(
+                let (summary, leftOut, creatorSummary, textSummary, describeSummary, peopleSummary, videoSummary) = try await passes.run(
                     waiting: watch || videos || creators || readText || describe || people,
                     onWait: { pid in Progress.line("Waiting for the indexer (pid \(pid)) to finish its pass") },
-                ) { sources async throws(PoolError) -> (IndexSummary, Indexer.CreatorSummary?, Indexer.TextSummary?, Indexer.DescribeSummary?, Indexer.PeopleSummary?, IndexSummary?) in
+                ) { sources, leftOut async throws(PoolError) -> (IndexSummary, [SourceProblem], Indexer.CreatorSummary?, Indexer.TextSummary?, Indexer.DescribeSummary?, Indexer.PeopleSummary?, IndexSummary?) in
                     // Read again each pass, so `pool config set` reaches a running watcher. The startup settings only
                     // when the file cannot be read now; unset means the default.
                     let settings = (try? PoolSettings.load()) ?? config
@@ -250,10 +250,11 @@ struct IndexCommand: AsyncParsableCommand, Writes {
                     if let videoScope {
                         videoSummary = try await indexPass(indexer, sources: answering, options: options.sampling(videoScope))
                     }
-                    return (summary, creatorSummary, textSummary, describeSummary, peopleSummary, videoSummary)
+                    return (summary, leftOut, creatorSummary, textSummary, describeSummary, peopleSummary, videoSummary)
                 }
                 // A suggestion never carries an agreement, and the job that needed it would be refused without one.
                 let retry = describerModel?.uploadsPhotos(config: config) == true ? Argv.rerun(keeping: Self.passOptions) : Argv.rerun()
+                let problems = leftOut + summary.problems
                 let frames = videoSummary == nil ? nil : try fromIndex { () throws(IndexError) in try store.frameProgress() }
                 if format != .table {
                     // One document for the pass and every job it ran.
@@ -266,13 +267,13 @@ struct IndexCommand: AsyncParsableCommand, Writes {
                     print(Output.envelope("pool.index/1", Report(
                         index: summary, creators: creatorSummary, text: textSummary, describe: describeSummary, people: peopleSummary,
                         videos: videoSummary.flatMap { summary in frames.map { Videos(summary: summary, library: $0) } },
-                        problems: summary.problems.isEmpty ? nil : summary.problems,
+                        problems: problems.isEmpty ? nil : problems,
                     ), next: summary.problemNext(retry: retry) + (peopleSummary == nil ? [] : [PeopleDesk.unnamedGroups, Next("pool people", why: "Everyone with a name, named here or in Photos.")])))
                 } else {
                     let rate = summary.embeddingDuration > .zero ? Double(summary.embedded) / summary.embeddingDuration.seconds : 0
                     print("Embedded \(summary.embedded) photos in \(Int(summary.duration.seconds)) s (\(String(format: "%.0f", rate))/s while embedding; \(summary.fromLocal) on this Mac, \(summary.fromRemote) from iCloud, \(summary.encoders) encoders). \(summary.progress.embedded) of \(summary.progress.total) indexed, \(summary.unavailable) unavailable this pass, \(summary.progress.failed) failed, \(summary.progress.located) with a location.")
                     if let paused = summary.paused { print("Paused for \(paused.code) by service.power; the next pass goes on from here.") }
-                    for problem in summary.problems {
+                    for problem in problems {
                         printError("warning: \(Output.terminalSafe(problem.message)) Its photos stay in the index as they were.\n")
                         if let hint = problem.hint { printError("hint: \(Output.terminalSafe(hint))\n") }
                     }
