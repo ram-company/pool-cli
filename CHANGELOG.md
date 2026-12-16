@@ -4,6 +4,7 @@ Each release of `pool` has a section here, newest first. A release's notes on Gi
 
 ## 0.2.15
 
+- `pool search` takes less time on a large index: with PoolKit 0.6.2 it reads the index row by row and looks up a photo's id only once the photo is among the best matches. The results are the same.
 - `pool index --watch` and the background service wait a whole interval after each pass. Before, a pass that took longer than the interval, or a Mac that slept through one, was followed by another pass straight away. A change in the Photos library during a pass still starts the next pass as soon as the change has settled.
 - SIGTERM and SIGHUP stop a command the way Ctrl-C does: the work is cancelled, a reader of JSON gets the `cancelled` error document, and the exit code is the signal's own (143 for SIGTERM). This is how `launchctl` stops the background service and how `timeout` ends a command. Before, the process was killed where it stood. Work that a cancel cannot reach, such as `pool keys set` still reading its pipe, ends 10 seconds after the signal, and a key that arrives after the signal is not saved.
 - `pool search`, `similar`, `events`, `places`, `categories`, `changes` and the settings commands start sooner: they read only the index and pool's own files, so they no longer relaunch themselves to hold the Photos grant. With `--areas` they still do, since the file may be in a folder macOS guards.

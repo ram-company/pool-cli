@@ -226,8 +226,9 @@ extension JSONPeopleStore {
     }
 }
 
-/// The store as search reads it, beside the people code, with the index's errors reported as pool's.
-struct PoolErrorSearchIndex: SearchIndex {
+/// The store as search reads it, beside the people code, with the index's errors reported as pool's. It scans by row,
+/// so a search asks no photo its id until it is among the best.
+struct PoolErrorSearchIndex: SearchIndex, RowScanning {
     let store: PhotoStore
 
     func settled(_ query: PhotoQuery) throws(PoolError) -> PhotoQuery { try fromIndex { () throws(PoolIndex.IndexError) in try store.settled(query) } }
@@ -247,6 +248,10 @@ struct PoolErrorSearchIndex: SearchIndex {
         try fromIndex { () throws(PoolIndex.IndexError) in try store.wordsFound(of: texts, in: ids) }
     }
     func text(of id: String) throws(PoolError) -> String? { try fromIndex { () throws(PoolIndex.IndexError) in try store.text(of: id) } }
+
+    func scanningRows<Result>(_ query: PhotoQuery, _ body: (RowScan) throws -> Result) throws(PoolError) -> Result? {
+        try fromIndex { () throws(PoolIndex.IndexError) in try store.scanningRows(query, body) }
+    }
 
     func scanFrames(_ visit: (String, Double, UnsafeBufferPointer<Float16>) throws -> Void) throws(PoolError) {
         var thrown: (any Error)?
