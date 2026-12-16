@@ -39,6 +39,8 @@ import Testing
         #expect(!OutputOptions.wantsText(["search", "--format", "table", "--json", "--bogus"]))
         #expect(!OutputOptions.wantsText(["search", "--format", "json", "--bogus"]))
         #expect(OutputOptions.wantsText(["search", "--format", "table", "--bogus", "--", "--json"]))
+        #expect(OutputOptions.wantsText(["search", "x", "--format", "ids", "--bogus", "--format"]))
+        #expect(OutputOptions.wantsText(["search", "x", "--format", "ids", "--json=1", "--bogus"]))
     }
 
     @Test func closeMeansAnEditOrTwoOrTheStartOfTheWord() {

@@ -1,3 +1,4 @@
+import ArgumentParser
 import Foundation
 @_spi(PoolCLI) @testable import pool
 @_spi(PoolCLI) @testable import PoolCLICore
@@ -65,11 +66,11 @@ import Testing
         #expect(Telemetry.off(environment: ["DO_NOT_TRACK": "1", "CI": "true"], settings: off, installed: false) == .doNotTrack)
     }
 
-    @Test func optionsAreTheCommandsOwnNamesNeverValues() throws {
-        let known = Telemetry.options(in: try #require(Pool.description(of: SearchCommand.self)))
+    @Test func optionsAreTheCommandsOwnNamesNeverValues() {
+        let known = Telemetry.options(inDescription: SearchCommand._dumpHelp())
         #expect(known.isSuperset(of: ["--person", "--from", "--limit", "--near", "--no-screenshots", "--hybrid", "--no-hybrid", "--help"]))
         #expect(!known.contains("--version") && !known.contains("--read-text") && !known.contains("--yes"))
-        let config = Telemetry.options(in: try #require(Pool.description(of: ConfigCommand.Get.self)))
+        let config = Telemetry.options(inDescription: ConfigCommand.Get._dumpHelp())
         #expect(config == ["--format", "--json", "--help"])
         let line = ["search", "a dog on a beach", "--person", "Anna", "--from=2025-01-01", "--limit", "5", "-n", "--near", "-33.9,151.2", "--", "--limit"]
         #expect(Telemetry.optionNames(in: line, known: known) == ["--from", "--limit", "--near", "--person"])
