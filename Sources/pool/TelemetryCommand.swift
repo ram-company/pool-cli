@@ -43,7 +43,7 @@ enum RunRecord {
         // Help is every command's and --version is pool's own; both end the parse before there is a command to ask.
         // INVARIANT: the root takes no option besides those, and its description would hold every command's.
         let builtIn: Set<String> = words.isEmpty ? ["--help", "--version"] : ["--help"]
-        let known = (command.flatMap { $0 == Pool.self ? nil : Pool.description(of: $0) }.map(Telemetry.options(in:)) ?? [])
+        let known = (command.flatMap { $0 == Pool.self ? nil : Telemetry.options(inDescription: $0._dumpHelp()) } ?? [])
             .union(parsedOrAsked(exitCode) ? builtIn : [])
         let elapsed = (ContinuousClock.now - started).components
         let event = Telemetry.Event(

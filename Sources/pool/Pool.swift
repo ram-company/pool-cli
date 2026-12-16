@@ -4,6 +4,7 @@ import Foundation
 @_spi(PoolCLI) import PoolCLICore
 import PoolPhotosSPI
 import PoolProcessSPI
+public import PoolSearch
 import PoolTerminalUI
 import PoolVisionSPI
 import Synchronization
@@ -191,7 +192,9 @@ enum Format: String, ExpressibleByArgument, CaseIterable {
 }
 
 /// PoolKit's values an option names: the parser refuses any other and lists them in the help.
-extension PhotoQuery.Sort: @retroactive ExpressibleByArgument { }
+extension PhotoQuery.Sort: @retroactive ExpressibleByArgument {
+    public static var allValueStrings: [String] { [Self.relevance, .newest, .oldest].map(\.rawValue) }
+}
 extension PhotoQuery.Orientation: @retroactive ExpressibleByArgument { }
 extension ComputeUnits: @retroactive ExpressibleByArgument { }
 extension PeopleScore.Truth: ExpressibleByArgument { }
@@ -215,20 +218,20 @@ struct OutputOptions: ParsableArguments {
     }
 
     /// Whether a line that could not be parsed asked for text: by `--format`, else by being on a terminal.
-    /// `ids` counts as text, so a command substitution never captures an error document. The parser read
-    /// the line as a whole and refused it, so the output options are read again apart from the rest.
+    /// `ids` counts as text, so a command substitution never captures an error document. The parser refused the line
+    /// and hands back no value of it, and a second parse can fail on the same words, so the words are read here;
+    /// past `--` every word is search text.
     static func wantsText(_ arguments: [String]) -> Bool {
-        let asked = try? OutputProbe.parse(arguments).output
-        if asked?.json == true { return false }
-        if let format = asked?.format { return format == .table || format == .ids }
+        let options = arguments.prefix { $0 != "--" }
+        if options.contains("--json") { return false }
+        var asked: String?
+        for (index, word) in options.enumerated() {
+            if word == "--format", index + 1 < options.count { asked = options[options.startIndex + index + 1] }
+            if word.hasPrefix("--format=") { asked = String(word.dropFirst("--format=".count)) }
+        }
+        if let asked { return asked == Format.table.rawValue || asked == Format.ids.rawValue }
         return isatty(STDOUT_FILENO) == 1
     }
-}
-
-/// The output options of a refused line, with every other word left aside.
-private struct OutputProbe: ParsableArguments {
-    @OptionGroup var output: OutputOptions
-    @Argument(parsing: .allUnrecognized) var rest: [String] = []
 }
 
 /// For a command that prints one thing: there is no list to give line by line.

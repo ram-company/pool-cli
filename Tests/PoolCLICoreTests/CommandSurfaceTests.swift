@@ -186,7 +186,8 @@ import Testing
         #expect(refusal(["search", "dog", "--apply-understood"]) == "--apply-understood applies what --understand reads; add --understand.")
         #expect(refusal(["search", "--sort", "newest", "--orientation", "square", "--rating", "5", "--near", "1,2", "--radius", "1km"]) == nil)
         for (line, value) in [(["search", "--sort"], "latest"), (["search", "--orientation"], "round"), (["people", "review", "--images"], "sixel")] {
-            #expect(refusal(line + [value])?.contains("'\(value)' is invalid") == true, "\(line)")
+            let message = refusal(line + [value]) ?? ""
+            #expect(message.contains("'\(value)' is invalid") && message.contains("Please provide one of"), "\(message)")
         }
     }
 

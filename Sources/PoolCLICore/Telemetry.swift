@@ -139,10 +139,14 @@ public struct Telemetry: Sendable {
     }
 
     /// Every `--option` a command takes, hidden ones included: the long names in ArgumentParser's description of
-    /// the command (`_dumpHelp`), the list `optionNames` reads a line against.
-    public static func options(in description: JSONValue) -> Set<String> {
-        let names = (description["command"]?["arguments"]?.array ?? []).flatMap { $0["names"]?.array ?? [] }
-        return Set(names.compactMap { name in name["kind"]?.string == "long" ? name["name"]?.string.map { "--" + $0 } : nil })
+    /// the command (`_dumpHelp`), the list `optionNames` reads a line against. Only the names are decoded.
+    public static func options(inDescription description: String) -> Set<String> {
+        struct Name: Decodable { let kind: String; let name: String }
+        struct Argument: Decodable { let names: [Name]? }
+        struct Command: Decodable { let arguments: [Argument]? }
+        struct Tool: Decodable { let command: Command }
+        guard let tool = try? JSONDecoder().decode(Tool.self, from: Data(description.utf8)) else { return [] }
+        return Set((tool.command.arguments ?? []).flatMap { $0.names ?? [] }.filter { $0.kind == "long" }.map { "--" + $0.name })
     }
 
     public static var system: String {
