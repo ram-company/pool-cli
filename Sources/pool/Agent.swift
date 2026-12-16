@@ -189,7 +189,7 @@ struct DoctorCommand: AsyncParsableCommand {
 
 // MARK: - commands
 
-struct CommandsCommand: ParsableCommand {
+struct CommandsCommand: ParsableCommand, NeedsNoPrivacyGrant {
     static let configuration = CommandConfiguration(
         commandName: "commands",
         abstract: CommandCatalog.abstract,
@@ -208,9 +208,7 @@ struct CommandsCommand: ParsableCommand {
     }
 
     func run() throws {
-        // ArgumentParser's own description of every command and option (its --experimental-dump-help).
-        guard let tool = try? JSONDecoder().decode(JSONValue.self, from: Data(Pool._dumpHelp().utf8)),
-              case .object(let root) = tool, let command = root["command"] else {
+        guard let command = Pool.description(of: Pool.self)?["command"] else {
             throw ExitCode.failure
         }
         if output.resolved == .table {
@@ -241,7 +239,7 @@ struct CommandsCommand: ParsableCommand {
 
 // MARK: - skill
 
-struct SkillCommand: ParsableCommand {
+struct SkillCommand: ParsableCommand, NeedsNoPrivacyGrant {
     static let configuration = CommandConfiguration(
         commandName: "skill",
         abstract: "Print the guide agents follow to use pool (SKILL.md), matching this version.",

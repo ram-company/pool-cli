@@ -120,6 +120,18 @@ import Testing
         #expect(whole.status == .ok && whole.detail.hasPrefix("10 photos") && whole.next == nil)
     }
 
+    /// What the parser says of `line`: nil when it takes it, else its message, as a refused line's error document carries it.
+    /// The refusal is `query.invalid_argument`, exit 64.
+    private func refusal(_ line: [String]) -> String? {
+        do {
+            _ = try Pool.parseAsRoot(line)
+            return nil
+        } catch {
+            #expect(Pool.exitCode(for: error) == .validationFailure, "\(line)")
+            return Pool.message(for: error)
+        }
+    }
+
     /// `pool index --remote-workers=-1` was taken as it stood and ended the pass with a range that could not be made.
     @Test(arguments: [
         ("--remote-workers=-1", "--remote-workers takes 0 to 1024; got -1."),
@@ -128,15 +140,14 @@ import Testing
         ("--interval=0", "--interval takes 1 second or more; got 0."),
         ("--interval=-1", "--interval takes 1 second or more; got -1."),
     ])
-    func anIndexPassRefusesANumberItCannotRunWith(option: String, message: String) throws {
-        let command = try IndexCommand.parse([option])
-        #expect(throws: PoolError.query(.invalidArgument(message))) { try command.checkNumbers() }
+    func anIndexPassRefusesANumberItCannotRunWith(option: String, message: String) {
+        #expect(refusal(["index", option]) == message)
     }
 
-    @Test func anIndexPassTakesTheNumbersAtTheEdgeOfEachRange() throws {
-        try IndexCommand.parse([]).checkNumbers()
-        try IndexCommand.parse(["--remote-workers=0", "--encoders=1", "--limit=0", "--interval=1"]).checkNumbers()
-        try IndexCommand.parse(["--remote-workers=1024", "--encoders=3"]).checkNumbers()
+    @Test func anIndexPassTakesTheNumbersAtTheEdgeOfEachRange() {
+        #expect(refusal(["index"]) == nil)
+        #expect(refusal(["index", "--remote-workers=0", "--encoders=1", "--limit=0", "--interval=1"]) == nil)
+        #expect(refusal(["index", "--remote-workers=1024", "--encoders=3"]) == nil)
     }
 
     /// A service installed with such a number starts `pool index` with it at every login, so the pass must go on.
@@ -145,31 +156,38 @@ import Testing
     func anIndexPassStillRunsWithAnEncoderCountOutsideOneToThree(encoders: Int) throws {
         let command = try IndexCommand.parse(["--watch", "--interval", "600", "--encoders", "\(encoders)", "--format", "json"])
         #expect(command.encoders == encoders)
-        try command.checkNumbers()
     }
 
     /// A sheet of cells without a size was written and reported as done; a size nothing can hold never came back.
-    @Test func theOtherCommandsRefuseASizeOrCountTheyCannotWorkWith() throws {
+    @Test func theOtherCommandsRefuseASizeOrCountTheyCannotWorkWith() {
         for cell in ["0", "-5", "100000"] {
-            let sheet = try SheetCommand.parse(["a", "--cell=\(cell)"])
-            #expect(throws: PoolError.query(.invalidArgument("--cell takes 64 to 1024 pixels; got \(cell)."))) { try sheet.checkNumbers() }
+            #expect(refusal(["sheet", "a", "--cell=\(cell)"]) == "--cell takes 64 to 1024 pixels; got \(cell).")
         }
-        try SheetCommand.parse(["a"]).checkNumbers()
+        #expect(refusal(["sheet", "a"]) == nil)
         for size in ["0", "-1"] {
-            let export = try ExportCommand.parse(["a", "--out", "copies", "--size=\(size)"])
-            #expect(throws: PoolError.query(.invalidArgument("--size takes 1 pixel or more; got \(size)."))) { try export.checkNumbers() }
+            #expect(refusal(["export", "a", "--out", "copies", "--size=\(size)"]) == "--size takes 1 pixel or more; got \(size).")
         }
-        try ExportCommand.parse(["a", "--out", "copies"]).checkNumbers()
+        #expect(refusal(["export", "a", "--out", "copies"]) == nil)
         for count in ["0", "-1"] {
-            let bench = try BenchCommand.parse(["--count=\(count)"])
-            #expect(throws: PoolError.query(.invalidArgument("--count takes 1 photo or more; got \(count)."))) { try bench.checkNumbers() }
+            #expect(refusal(["bench", "--count=\(count)"]) == "--count takes 1 photo or more; got \(count).")
         }
-        try BenchCommand.parse([]).checkNumbers()
+        #expect(refusal(["bench"]) == nil)
         for encoders in ["0", "4"] {
-            let install = try ServiceCommand.Install.parse(["--encoders=\(encoders)"])
-            #expect(throws: PoolError.query(.invalidArgument("--encoders takes 1, 2 or 3; got \(encoders)."))) { try install.checkNumbers() }
+            #expect(refusal(["service", "install", "--encoders=\(encoders)"]) == "--encoders takes 1, 2 or 3; got \(encoders).")
         }
-        try ServiceCommand.Install.parse([]).checkNumbers()
+        #expect(refusal(["service", "install"]) == nil)
+    }
+
+    /// Options that can only cancel each other, and values outside what an option takes, are refused as the line is read.
+    @Test func optionsThatCannotStandTogetherAreRefusedAsTheLineIsRead() {
+        #expect(refusal(["search", "--rating", "6"]) == "--rating must be 1 to 5")
+        #expect(refusal(["events", "--with-location", "--without-location"]) == "--with-location and --without-location exclude each other")
+        #expect(refusal(["search", "--radius", "1km"]) == "--radius is the distance around --near points and --areas; without either it would do nothing.")
+        #expect(refusal(["search", "dog", "--apply-understood"]) == "--apply-understood applies what --understand reads; add --understand.")
+        #expect(refusal(["search", "--sort", "newest", "--orientation", "square", "--rating", "5", "--near", "1,2", "--radius", "1km"]) == nil)
+        for (line, value) in [(["search", "--sort"], "latest"), (["search", "--orientation"], "round"), (["people", "review", "--images"], "sixel")] {
+            #expect(refusal(line + [value])?.contains("'\(value)' is invalid") == true, "\(line)")
+        }
     }
 
     @Test func theReviewScreenIsMarkedAsNeedingThePerson() {
@@ -183,15 +201,21 @@ import Testing
         #expect(!PoolError(QueryError.fromNotBeforeTo).message.hasPrefix("Invalid date"))
     }
 
-    @Test func anEmptySearchOffersWhatCouldFindMore() {
+    @Test func anEmptySearchOffersWhatCouldFindMore() throws {
         var results = SearchResults(matches: [], totalCount: 0, hasMore: false, coverage: IndexProgress(total: 20, embedded: 20, failed: 0, located: 0), partial: false)
         results.filterCoverage = [FilterCoverage(filter: .words, covered: 0, of: 20)]
-        let next = searchPage(results, rows: [], offset: 0, arguments: ["search", "dog", "--words", "invoice", "--min-score", "2"], understood: nil, more: []).next
+        let typed = ["dog", "--words", "invoice", "--min-score", "2"]
+        let next = searchPage(results, rows: [], query: try SearchCommand.parse(typed).query(), arguments: ["search"] + typed, understood: nil, more: []).next
         #expect(next.map(\.command) == ["pool index --read-text", "pool search dog --words invoice"])
         // The face pass reads screenshots only when asked to.
         results.filterCoverage = [FilterCoverage(filter: .alone, covered: 0, of: 20)]
-        let alone = searchPage(results, rows: [], offset: 0, arguments: ["search", "--person", "me", "--alone", "--screenshot"], understood: nil, more: []).next
-        #expect(alone.map(\.command) == ["pool index --people --screenshot"])
+        for scope in [["--screenshot"], ["--kind", "screenshot"]] {
+            let typed = ["--person", "me", "--alone"] + scope
+            let alone = searchPage(results, rows: [], query: try SearchCommand.parse(typed).query(), arguments: ["search"] + typed, understood: nil, more: []).next
+            #expect(alone.map(\.command) == ["pool index --people --screenshot"])
+        }
+        let text = ["--", "--min-score"]
+        #expect(searchPage(results, rows: [], query: try SearchCommand.parse(text).query(), arguments: ["search"] + text, understood: nil, more: []).next.map(\.command) == ["pool index --people"])
     }
 
     /// An install starts `models time-text` once per compute unit: those are pool's own processes, not uses.
@@ -202,13 +226,17 @@ import Testing
     }
 
     /// A command run without the relaunch would ask for Photos or Full Disk Access as the terminal, not as Pool CLI.
-    @Test func onlyCommandsThatReadNoPhotosSkipTheRelaunch() {
-        let names = Set(commands().map { $0.path.split(separator: " ").dropFirst().first.map(String.init) ?? "" })
-        for name in Pool.needsNoPrivacyGrant where !name.hasPrefix("-") && name != "help" { #expect(names.contains(name), "\(name)") }
-        for name in ["index", "export", "sheet", "show", "doctor", "permissions", "people", "albums", "delete", "bench", "areas", "label", "status"] {
-            #expect(Pool.ownsPrivacyGrants([name]), "\(name)")
+    @Test func onlyCommandsThatReadNoPhotosSkipTheRelaunch() throws {
+        let reading: Set<String> = ["search", "similar", "events", "places", "categories", "commands", "skill", "config", "keys", "providers", "changes", "telemetry"]
+        for (path, type) in commands() {
+            let first = path.split(separator: " ").dropFirst().first.map(String.init) ?? ""
+            #expect((type is any NeedsNoPrivacyGrant.Type) == (first.isEmpty || reading.contains(first)), "\(path)")
         }
-        #expect(!Pool.ownsPrivacyGrants([]) && !Pool.ownsPrivacyGrants(["search", "a dog"]) && !Pool.ownsPrivacyGrants(["--version"]))
-        #expect(Pool.ownsPrivacyGrants(["search", "a dog", "--areas", "~/Documents/spots.csv"]) && Pool.ownsPrivacyGrants(["events", "--areas=a.csv"]))
+        func owns(_ line: [String]) throws -> Bool { Pool.ownsPrivacyGrants(try Pool.parseAsRoot(line)) }
+        for line in [["index"], ["status"], ["people"], ["albums"], ["doctor"], ["show", "a"]] { #expect(try owns(line), "\(line)") }
+        for line in [[], ["search", "a dog"], ["places"], ["config"], ["help", "index"], ["search", "--", "--areas"]] { #expect(try !owns(line), "\(line)") }
+        for line in [["search", "a dog", "--areas", "~/Documents/spots.csv"], ["events", "--areas=a.csv"], ["places", "--areas", "a.csv"], ["similar", "a", "--areas", "a.csv"]] {
+            #expect(try owns(line), "\(line)")
+        }
     }
 }

@@ -2,7 +2,7 @@ import ArgumentParser
 import Foundation
 @_spi(PoolCLI) import PoolCLICore
 
-struct EventsCommand: AsyncParsableCommand {
+struct EventsCommand: AsyncParsableCommand, NeedsNoPrivacyGrant {
     static let configuration = CommandConfiguration(
         commandName: "events",
         abstract: "Photos grouped into events (a new one after 3 hours without photos or a 30 km move), newest first.",
@@ -12,6 +12,9 @@ struct EventsCommand: AsyncParsableCommand {
     @OptionGroup var list: ListWord
     @OptionGroup var filters: ListingOptions
     @OptionGroup var output: OutputOptions
+
+    /// An areas file may sit in Documents or on the Desktop.
+    var readsGuardedFile: Bool { filters.region.areas != nil }
 
     func run() async throws {
         let format = output.resolved
@@ -39,7 +42,7 @@ struct EventsCommand: AsyncParsableCommand {
     }
 }
 
-struct PlacesCommand: AsyncParsableCommand {
+struct PlacesCommand: AsyncParsableCommand, NeedsNoPrivacyGrant {
     static let configuration = CommandConfiguration(
         commandName: "places",
         abstract: "Search by place name: install the place data, and list where photos were taken.",
@@ -52,7 +55,7 @@ struct PlacesCommand: AsyncParsableCommand {
         defaultSubcommand: List.self,
     )
 
-    struct Install: AsyncParsableCommand, Writes {
+    struct Install: AsyncParsableCommand, Writes, NeedsNoPrivacyGrant {
         static let configuration = CommandConfiguration(abstract: "Download place names and outlines once, and give indexed photos their places.")
 
         @OptionGroup var output: DocumentOptions
@@ -82,7 +85,7 @@ struct PlacesCommand: AsyncParsableCommand {
         }
     }
 
-    struct List: AsyncParsableCommand {
+    struct List: AsyncParsableCommand, NeedsNoPrivacyGrant {
         static let configuration = CommandConfiguration(
             abstract: "The towns and cities photos were taken in, most photos first, for `--place`.",
             discussion: "Filters narrow the list, e.g. `pool places --from 2025-01-01`.",
@@ -90,6 +93,9 @@ struct PlacesCommand: AsyncParsableCommand {
 
         @OptionGroup var filters: ListingOptions
         @OptionGroup var output: OutputOptions
+
+        /// An areas file may sit in Documents or on the Desktop.
+        var readsGuardedFile: Bool { filters.region.areas != nil }
 
         func run() async throws {
             let format = output.resolved

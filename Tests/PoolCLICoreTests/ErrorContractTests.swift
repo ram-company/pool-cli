@@ -1,4 +1,5 @@
 import Foundation
+@_spi(PoolCLI) @testable import pool
 @_spi(PoolCLI) @testable import PoolCLICore
 import PoolDownloadsTesting
 import Testing
@@ -458,7 +459,7 @@ import Testing
         #expect(refusal.code == "query.invalid_argument" && refusal.exitCode == 64)
         // The caller knows which command was typed, so the help it points at is its to add.
         #expect(refusal.next.isEmpty && PoolError.query(.invalidArgument("x")).next.isEmpty)
-        let help = Usage.read(["serach"], in: CommandNode("pool", children: [CommandNode("search")])).help
+        let help = Usage.read(["serach"]).help
         let envelope = try decode(Output.envelope(refusal, next: [help]))
         #expect((envelope["error"] as? [String: Any])?["suggestions"] as? [String] == ["search"])
         #expect((envelope["next"] as? [[String: Any]])?.compactMap { $0["command"] as? String } == ["pool --help"])

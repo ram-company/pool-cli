@@ -1,4 +1,4 @@
-import ArgumentParser
+public import ArgumentParser
 import Darwin
 import Foundation
 @_spi(PoolCLI) import PoolCLICore
@@ -22,7 +22,7 @@ extension ToolVersion {
 var runningProgram: URL { Bundle.main.executableURL ?? URL(filePath: CommandLine.arguments[0]) }
 
 @main
-struct Pool: AsyncParsableCommand {
+struct Pool: AsyncParsableCommand, NeedsNoPrivacyGrant {
     static let configuration = CommandConfiguration(
         commandName: "pool",
         abstract: "Search the photo library on this Mac by what photos show, when and where they were taken.",
@@ -56,13 +56,6 @@ struct Pool: AsyncParsableCommand {
         return WelcomeScreen.text(columns: columns, colour: colour, version: ToolVersion.current)
     }
 
-    /// Every command by name, for saying which one a refused line was for.
-    static let tree = node(of: Pool.self)
-
-    private static func node(of command: any ParsableCommand.Type) -> CommandNode {
-        CommandNode(command._commandName, isHidden: !command.configuration.shouldDisplay, children: command.configuration.subcommands.map(node))
-    }
-
     /// The commands that change what pool keeps, as `pool models use`.
     static let writing = commands { $0 is any Writes.Type }
 
@@ -79,32 +72,40 @@ struct Pool: AsyncParsableCommand {
         return found
     }
 
-    /// The commands that read only the index, the settings and pool's own files, so nothing they do asks macOS
-    /// for a privacy grant: they run without the relaunch that makes the grant Pool CLI's (about 40 ms of every run).
-    /// Not `status`, which reports the Photos grant, and the grant is the relaunched process's.
-    static let needsNoPrivacyGrant: Set<String> = [
-        "search", "similar", "events", "places", "categories", "commands", "skill", "config", "keys", "providers",
-        "changes", "telemetry", "help", "--help", "-h", "--version",
-    ]
-
-    /// Whether a run of `arguments` may read what a privacy grant guards; none is bare `pool`, the welcome screen.
-    /// An areas file may sit in Documents or on the Desktop, which macOS guards as it guards Photos.
-    static func ownsPrivacyGrants(_ arguments: [String]) -> Bool {
-        guard let first = arguments.first else { return false }
-        let readsAFile = arguments.contains { $0 == "--areas" || $0.hasPrefix("--areas=") }
-        return !needsNoPrivacyGrant.contains(first) || readsAFile
+    /// ArgumentParser's own description of `command`, its options and the commands under it (its --experimental-dump-help).
+    static func description(of command: any ParsableCommand.Type) -> JSONValue? {
+        try? JSONDecoder().decode(JSONValue.self, from: Data(command._dumpHelp().utf8))
     }
+
+    /// Whether a run of `command` may read what a privacy grant guards, asked once the line is parsed: a refused line,
+    /// help and --version never relaunch. ArgumentParser's own `help` prints text only.
+    static func ownsPrivacyGrants(_ command: any ParsableCommand) -> Bool {
+        guard registered.contains(ObjectIdentifier(type(of: command))) else { return false }
+        guard let reader = command as? any NeedsNoPrivacyGrant else { return true }
+        return reader.readsGuardedFile
+    }
+
+    /// Every command `Pool` registers, the root included.
+    private static let registered: Set<ObjectIdentifier> = {
+        var found = Set<ObjectIdentifier>()
+        func walk(_ command: any ParsableCommand.Type) {
+            found.insert(ObjectIdentifier(command))
+            command.configuration.subcommands.forEach(walk)
+        }
+        walk(Pool.self)
+        return found
+    }()
 
     static func main() async {
         // A reader that leaves (`pool search … | head`) costs the rest of the output, never the command:
         // writes fail quietly and the exit code stays the command's own. The relaunched copy inherits this.
         signal(SIGPIPE, SIG_IGN)
         Output.encoder.userInfo[Next.writingKey] = writingWhenSuggested
-        if ownsPrivacyGrants(Array(CommandLine.arguments.dropFirst())) { Responsibility.disclaimIfNeeded() }
         _ = RunRecord.started
         var parsed: (any ParsableCommand.Type)?
         do {
             var command = try parseAsRoot()
+            if ownsPrivacyGrants(command) { Responsibility.disclaimIfNeeded() }
             parsed = type(of: command)
             if var command = command as? any AsyncParsableCommand {
                 try await command.run()
@@ -119,7 +120,7 @@ struct Pool: AsyncParsableCommand {
                 RunRecord.finish(exitCode: exitCode(for: error).rawValue, command: parsed)
                 exit(withError: error)
             }
-            let reading = Usage.read(Argv.typed, in: tree)
+            let reading = Usage.read(Argv.typed)
             let refusal: PoolError
             if let stray = reading.stray {
                 let meant = reading.suggestions.isEmpty ? "" : " Did you mean \(reading.suggestions.map { "`\($0)`" }.joined(separator: " or "))?"
@@ -150,11 +151,50 @@ protocol Writes { }
 /// A command that changes nothing without `--yes`, the person's agreement (`Argv.agreements`), and only says what it would do.
 protocol NeedsAgreement: Writes { }
 
+/// A command that reads only the index, the settings and pool's own files, so nothing it does asks macOS for a privacy
+/// grant: it runs without the relaunch that makes the grant Pool CLI's (about 40 ms of every run). Not `status`, which
+/// reports the Photos grant, and the grant is the relaunched process's.
+protocol NeedsNoPrivacyGrant {
+    /// True when this run reads a file macOS may guard as it guards Photos: an areas file in Documents or on the Desktop.
+    var readsGuardedFile: Bool { get }
+}
+
+extension NeedsNoPrivacyGrant {
+    var readsGuardedFile: Bool { false }
+}
+
+extension Usage {
+    /// Follows the leading words of `arguments` down the commands `root` registers. A word that is no command stops
+    /// the walk; it is `stray` only where a command was expected, so search text is never taken for a typo.
+    static func read(_ arguments: [String], from root: any ParsableCommand.Type = Pool.self) -> Reading {
+        var command = root, path = [root._commandName]
+        for word in arguments {
+            guard !word.hasPrefix("-") else { break }
+            let children = command.configuration.subcommands
+            if let child = children.first(where: { $0._commandName == word || $0.configuration.aliases.contains(word) }) {
+                command = child
+                path.append(child._commandName)
+            } else {
+                guard !children.isEmpty else { break }
+                let shown = children.filter { $0.configuration.shouldDisplay }.flatMap { [$0._commandName] + $0.configuration.aliases }
+                return Reading(path: path, stray: word, suggestions: nearest(word, among: shown))
+            }
+        }
+        return Reading(path: path, stray: nil, suggestions: [])
+    }
+}
+
 // MARK: - Shared options
 
 enum Format: String, ExpressibleByArgument, CaseIterable {
     case json, ndjson, table, ids
 }
+
+/// PoolKit's values an option names: the parser refuses any other and lists them in the help.
+extension PhotoQuery.Sort: @retroactive ExpressibleByArgument { }
+extension PhotoQuery.Orientation: @retroactive ExpressibleByArgument { }
+extension ComputeUnits: @retroactive ExpressibleByArgument { }
+extension PeopleScore.Truth: ExpressibleByArgument { }
 
 /// The formats of a command that prints one thing, not a list.
 enum DocumentFormat: String, ExpressibleByArgument, CaseIterable {
@@ -175,17 +215,20 @@ struct OutputOptions: ParsableArguments {
     }
 
     /// Whether a line that could not be parsed asked for text: by `--format`, else by being on a terminal.
-    /// `ids` counts as text, so a command substitution never captures an error document.
+    /// `ids` counts as text, so a command substitution never captures an error document. The parser read
+    /// the line as a whole and refused it, so the output options are read again apart from the rest.
     static func wantsText(_ arguments: [String]) -> Bool {
-        if arguments.contains("--json") { return false }
-        var asked: String?
-        for (index, word) in arguments.enumerated() {
-            if word == "--format", index + 1 < arguments.count { asked = arguments[index + 1] }
-            if word.hasPrefix("--format=") { asked = String(word.dropFirst("--format=".count)) }
-        }
-        if let asked { return asked == Format.table.rawValue || asked == Format.ids.rawValue }
+        let asked = try? OutputProbe.parse(arguments).output
+        if asked?.json == true { return false }
+        if let format = asked?.format { return format == .table || format == .ids }
         return isatty(STDOUT_FILENO) == 1
     }
+}
+
+/// The output options of a refused line, with every other word left aside.
+private struct OutputProbe: ParsableArguments {
+    @OptionGroup var output: OutputOptions
+    @Argument(parsing: .allUnrecognized) var rest: [String] = []
 }
 
 /// For a command that prints one thing: there is no list to give line by line.
@@ -272,9 +315,14 @@ struct PhotoFilters: ParsableArguments {
     @Flag(help: "Only photos without a location.") var withoutLocation = false
     @Option(help: ArgumentHelp("Videos at least this long.", valueName: "seconds")) var minDuration: Double?
     @Option(help: ArgumentHelp("Videos at most this long.", valueName: "seconds")) var maxDuration: Double?
-    @Option(help: ArgumentHelp("The photo's shape.", valueName: "landscape|portrait|square")) var orientation: String?
+    @Option(help: ArgumentHelp("The photo's shape.", valueName: "landscape|portrait|square")) var orientation: PhotoQuery.Orientation?
     @Option(help: ArgumentHelp("photo, video, live, screenshot or screen-recording, comma separated. A result's `kind` is its media type (photo, live, video): a screenshot is a photo with `screenshot: true`, a screen recording a video with the `screen-recording` trait.", valueName: "kind,…")) var kind: String?
     @Option(help: ArgumentHelp("Only photos from this source: `photos` or a folder path, as `pool sources` lists them. Repeatable.", valueName: "photos|folder")) var source: [String] = []
+
+    func validate() throws {
+        if let rating, !(1...5).contains(rating) { throw ValidationError("--rating must be 1 to 5") }
+        if withLocation, withoutLocation { throw ValidationError("--with-location and --without-location exclude each other") }
+    }
 
     func apply(to query: inout PhotoQuery) throws(PoolError) {
         query.from = try from.map { value throws(PoolError) in try Dates.day(value) }
@@ -306,21 +354,12 @@ struct PhotoFilters: ParsableArguments {
         query.editedOnly = edited
         query.favoritesOnly = favorites
         query.excludeScreenshots = noScreenshots
-        if let rating {
-            guard (1...5).contains(rating) else { throw .query(.invalidArgument("--rating must be 1 to 5")) }
-            query.minimumRating = rating
-        }
+        query.minimumRating = rating
         query.caption = caption
-        if withLocation, withoutLocation { throw .query(.invalidArgument("--with-location and --without-location exclude each other")) }
         query.hasLocation = withLocation ? true : withoutLocation ? false : nil
         query.minimumDuration = try Self.length(minDuration, flag: "--min-duration")
         query.maximumDuration = try Self.length(maxDuration, flag: "--max-duration")
-        if let orientation {
-            guard let value = PhotoQuery.Orientation(rawValue: orientation) else {
-                throw .query(.invalidArgument("Unknown orientation \(orientation); use landscape, portrait or square."))
-            }
-            query.orientation = value
-        }
+        query.orientation = orientation
         // An id as `pool sources` lists it, or a folder's path; whether the index has it is `resolved`'s to say.
         query.sources = Set(source.map { value in
             value == PhotoLibrarySource.sourceID || value.hasPrefix(AssetSources.folderIDPrefix) ? value : FolderSource.id(forPath: value)
@@ -351,10 +390,13 @@ struct RegionOptions: ParsableArguments {
     @Option(parsing: .unconditional, help: ArgumentHelp("A box, south,west,north,east.", valueName: "s,w,n,e"))
     var bbox: String?
 
-    func apply(to query: inout PhotoQuery) throws(PoolError) {
+    func validate() throws {
         guard radius == nil || !near.isEmpty || areas != nil else {
-            throw .query(.invalidArgument("--radius is the distance around --near points and --areas; without either it would do nothing."))
+            throw ValidationError("--radius is the distance around --near points and --areas; without either it would do nothing.")
         }
+    }
+
+    func apply(to query: inout PhotoQuery) throws(PoolError) {
         let meters = try Distance.meters(radius ?? Self.defaultRadius)
         do throws(QueryError) {
             query.areas = try near.map { value throws(QueryError) in
@@ -385,7 +427,7 @@ struct RankingOptions: ParsableArguments {
     var hybrid: Bool?
 
     @Option(help: ArgumentHelp("The order of results.", valueName: "relevance|newest|oldest"))
-    var sort: String?
+    var sort: PhotoQuery.Sort?
 
     @Flag(help: "Search what is indexed so far instead of failing while indexing.")
     var partial = false
@@ -394,12 +436,7 @@ struct RankingOptions: ParsableArguments {
 
     func apply(to query: inout PhotoQuery) throws(PoolError) {
         query.minimumScore = minScore
-        if let sort {
-            guard let value = PhotoQuery.Sort(rawValue: sort) else {
-                throw .query(.invalidArgument("Unknown sort \(sort); use relevance, newest or oldest."))
-            }
-            query.sort = value
-        }
+        if let sort { query.sort = sort }
         query.excludedTexts = excluded
         query.distinct = distinct
         query.hybrid = hybrid == true
@@ -407,10 +444,10 @@ struct RankingOptions: ParsableArguments {
     }
 }
 
-/// A number an option takes only within a range, refused as the command starts: before it opens the index, loads a
-/// model or writes anything.
-func requireNumber(_ flag: String, _ value: Int, in range: some RangeExpression<Int>, takes: String) throws(PoolError) {
-    guard range.contains(value) else { throw .query(.invalidArgument("\(flag) takes \(takes); got \(value).")) }
+/// A number an option takes only within a range, refused as the line is read (a command's `validate()`): before
+/// anything opens the index, loads a model or writes. The parser's refusal is `query.invalid_argument`.
+func requireNumber(_ flag: String, _ value: Int, in range: some RangeExpression<Int>, takes: String) throws(ValidationError) {
+    guard range.contains(value) else { throw ValidationError("\(flag) takes \(takes); got \(value).") }
 }
 
 /// Unconditional, so `--limit -5` is a number out of range rather than a missing value followed by an option.
@@ -545,7 +582,7 @@ func runCommand(
     let extra: [Next] = switch error {
     case .indexing: [Next(Argv.rerun(setting: "--partial", to: nil), why: "Searches what is indexed now.")]
     case .model(.notIndexed): [Next(Argv.rerun(dropping: "--model"), why: "The same search with the active model, which is indexed.")]
-    case .query(.invalidArgument): [Usage.read(Argv.typed, in: Pool.tree).help]
+    case .query(.invalidArgument): [Usage.read(Argv.typed).help]
     default: []
     }
     // With `ids` stdout is ids or nothing: a command substitution must never capture an error document.
@@ -660,13 +697,14 @@ func makeStore(model id: String? = nil) throws(PoolError) -> (PhotoStore, Embedd
 }
 
 /// `rows` are the results as printed, by default without what the index holds beside them.
-/// With `understood`, `arguments` are the command a later page runs (default: as typed) and `more` comes after the rest of `next`.
+/// `query` is what was searched. With `understood`, `arguments` are the command a later page runs (default: as typed) and
+/// `more` comes after the rest of `next`.
 func printMatches(
-    _ results: SearchResults, rows: [MatchRow]? = nil, offset: Int = 0, format: Format, understood: UnderstoodDocument? = nil,
+    _ results: SearchResults, rows: [MatchRow]? = nil, query: PhotoQuery = PhotoQuery(), format: Format, understood: UnderstoodDocument? = nil,
     arguments: [String]? = nil, more: [Next] = [],
 ) {
     let rows = rows ?? results.matches.map { MatchRow($0) }
-    let (document, next, page) = searchPage(results, rows: rows, offset: offset, arguments: arguments ?? Argv.typed, understood: understood, more: more)
+    let (document, next, page) = searchPage(results, rows: rows, query: query, arguments: arguments ?? Argv.typed, understood: understood, more: more)
     let ranked = document.ranked
     switch format {
     case .json:
@@ -698,11 +736,11 @@ func printDone(_ message: String, format: Format, next: [Next] = []) {
     print(Output.envelope("pool.done/1", Done(message: message), next: next))
 }
 
-/// The document of a page of matches and its `next` steps; `arguments` are the command a later page runs.
+/// The document of a page of matches of `query` and its `next` steps; `arguments` are the command a later page runs.
 func searchPage(
-    _ results: SearchResults, rows: [MatchRow], offset: Int, arguments: [String], understood: UnderstoodDocument?, more: [Next],
+    _ results: SearchResults, rows: [MatchRow], query: PhotoQuery, arguments: [String], understood: UnderstoodDocument?, more: [Next],
 ) -> (document: SearchDocument, next: [Next], page: [Next]) {
-    let shown = offset + rows.count
+    let shown = query.offset + rows.count
     var document = SearchDocument(results, rows: rows)
     document.understood = understood
     var page = [Next]()
@@ -719,10 +757,10 @@ func searchPage(
     if rows.isEmpty {
         for row in results.filterCoverage.map(FilterCoverageRow.init) where row.covered < row.of && !next.contains(where: { $0.command == row.job }) {
             // The face pass leaves screenshots out unless its scope asks for them.
-            let job = row.filter == "--alone" && arguments.contains("--screenshot") ? row.job + " --screenshot" : row.job
+            let job = row.filter == "--alone" && query.kinds.contains(.screenshot) ? row.job + " --screenshot" : row.job
             next.append(Next(job, why: "\(row.filter) only saw \(row.covered) of \(row.of) photos; this job reads the rest, then search again. Ask the person first: it can take long."))
         }
-        if arguments.contains(where: { $0 == "--min-score" || $0.hasPrefix("--min-score=") }) {
+        if query.minimumScore != nil {
             next.append(Next(
                 Argv.rerun(dropping: "--min-score", in: arguments),
                 why: "No photo scored above --min-score. Text scores run about 0 to 0.2: look at where matches stop before setting one."))

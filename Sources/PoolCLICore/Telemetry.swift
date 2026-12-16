@@ -138,16 +138,11 @@ public struct Telemetry: Sendable {
         Set(arguments.prefix(while: { $0 != "--" }).map { String($0.prefix { $0 != "=" }) }).intersection(known).sorted()
     }
 
-    /// Every `--option` a command's help names: the list `optionNames` reads a line against.
-    public static func options(inHelp help: String) -> Set<String> {
-        var names = Set<String>()
-        var rest = help[...]
-        while let start = rest.range(of: "--") {
-            let name = rest[start.upperBound...].prefix { $0.isASCII && ($0.isLowercase || $0.isNumber || $0 == "-") }
-            if let first = name.first, first.isLowercase { names.insert("--" + name) }
-            rest = rest[start.upperBound...].dropFirst(name.count)
-        }
-        return names
+    /// Every `--option` a command takes, hidden ones included: the long names in ArgumentParser's description of
+    /// the command (`_dumpHelp`), the list `optionNames` reads a line against.
+    public static func options(in description: JSONValue) -> Set<String> {
+        let names = (description["command"]?["arguments"]?.array ?? []).flatMap { $0["names"]?.array ?? [] }
+        return Set(names.compactMap { name in name["kind"]?.string == "long" ? name["name"]?.string.map { "--" + $0 } : nil })
     }
 
     public static var system: String {

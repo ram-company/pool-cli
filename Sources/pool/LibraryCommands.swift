@@ -52,7 +52,7 @@ func runChange(_ action: LibraryDesk.Action, photos ids: [String] = [], _ change
     }
 }
 
-struct ChangesCommand: AsyncParsableCommand {
+struct ChangesCommand: AsyncParsableCommand, NeedsNoPrivacyGrant {
     static let configuration = CommandConfiguration(
         commandName: "changes",
         abstract: "What pool changed in the library, newest first, each with the commands that take it back.",
