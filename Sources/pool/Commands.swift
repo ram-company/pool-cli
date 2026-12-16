@@ -5,7 +5,7 @@ import Foundation
 @_spi(PoolCLI) import PoolIndexSQLite
 @_spi(PoolCLI) import PoolSearch
 
-struct SearchCommand: AsyncParsableCommand {
+struct SearchCommand: AsyncParsableCommand, NeedsNoPrivacyGrant {
     static let configuration = CommandConfiguration(
         commandName: "search",
         abstract: "Find photos by what they show, filtered by date, place and kind.",
@@ -35,17 +35,23 @@ struct SearchCommand: AsyncParsableCommand {
     @OptionGroup var model: ModelOption
     @OptionGroup var output: OutputOptions
 
+    /// An areas file may sit in Documents or on the Desktop.
+    var readsGuardedFile: Bool { filters.region.areas != nil }
+
+    func validate() throws {
+        guard understand || !applyUnderstood else { throw ValidationError("--apply-understood applies what --understand reads; add --understand.") }
+    }
+
     func run() async throws {
         let format = output.resolved
         try await runCommand(format: format) { [self] () throws(PoolError) in
             let query = try query()
-            guard understand || !applyUnderstood else { throw .query(.invalidArgument("--apply-understood applies what --understand reads; add --understand.")) }
             let (store, embedding) = try makeStore(model: model.model)
             let search = Search(store: store, embedding: embedding)
             guard understand else {
                 let query = try ranked(query, by: search)
                 let results = try await search.results(for: query)
-                return printMatches(results, rows: try search.rows(for: results, query: query), offset: query.offset, format: format)
+                return printMatches(results, rows: try search.rows(for: results, query: query), query: query, format: format)
             }
             let text = try Understanding.text(of: texts)
             let understanding = try Understanding(text, store: store, people: try People.current(store: store), literal: query, context: .current())
@@ -68,7 +74,7 @@ struct SearchCommand: AsyncParsableCommand {
             effective = try ranked(effective, by: search)
             let results = try await search.results(for: effective)
             printMatches(
-                results, rows: try search.rows(for: results, query: effective), offset: effective.offset, format: format,
+                results, rows: try search.rows(for: results, query: effective), query: effective, format: format,
                 understood: understanding.document(applied: applyUnderstood), arguments: applyUnderstood ? applied : nil, more: next)
         }
     }
@@ -87,7 +93,7 @@ struct SearchCommand: AsyncParsableCommand {
     }
 }
 
-struct SimilarCommand: AsyncParsableCommand {
+struct SimilarCommand: AsyncParsableCommand, NeedsNoPrivacyGrant {
     static let configuration = CommandConfiguration(
         commandName: "similar",
         abstract: "Find photos that look like a library photo.",
@@ -101,6 +107,9 @@ struct SimilarCommand: AsyncParsableCommand {
     @OptionGroup var model: ModelOption
     @OptionGroup var output: OutputOptions
 
+    /// An areas file may sit in Documents or on the Desktop.
+    var readsGuardedFile: Bool { filters.region.areas != nil }
+
     func run() async throws {
         let format = output.resolved
         try await runCommand(format: format) { [id, filters, model] () throws(PoolError) in
@@ -110,7 +119,7 @@ struct SimilarCommand: AsyncParsableCommand {
             let (store, embedding) = try makeStore(model: model.model)
             let search = Search(store: store, embedding: embedding)
             let results = try await search.results(for: query)
-            printMatches(results, rows: try search.rows(for: results, query: query), offset: query.offset, format: format)
+            printMatches(results, rows: try search.rows(for: results, query: query), query: query, format: format)
         }
     }
 }
@@ -204,12 +213,11 @@ struct SheetCommand: AsyncParsableCommand {
 
     @OptionGroup var output: DocumentOptions
 
-    func checkNumbers() throws(PoolError) { try requireNumber("--cell", cell, in: 64...1024, takes: "64 to 1024 pixels") }
+    func validate() throws { try requireNumber("--cell", cell, in: 64...1024, takes: "64 to 1024 pixels") }
 
     func run() async throws {
         let format = output.resolved
         try await runCommand(format: format) { [ids, out, cell] () throws(PoolError) in
-            try checkNumbers()
             let ids = try Argv.photoIDs(ids)
             let (store, _) = try makeStore()
             let url = URL(filePath: (out as NSString).expandingTildeInPath)
@@ -245,12 +253,11 @@ struct ExportCommand: AsyncParsableCommand {
 
     @OptionGroup var output: DocumentOptions
 
-    func checkNumbers() throws(PoolError) { try requireNumber("--size", size, in: 1..., takes: "1 pixel or more") }
+    func validate() throws { try requireNumber("--size", size, in: 1..., takes: "1 pixel or more") }
 
     func run() async throws {
         let format = output.resolved
         try await runCommand(format: format) { [ids, out, to, size, noICloud] () throws(PoolError) in
-            try checkNumbers()
             let ids = try Argv.photoIDs(ids)
             guard let folder = out ?? to else { throw .query(.invalidArgument("Say where to write the copies: --out <dir>.")) }
             let (store, _) = try makeStore()
@@ -514,12 +521,11 @@ struct ServiceCommand: AsyncParsableCommand {
         @OptionGroup var output: DocumentOptions
 
         /// Refused here, where a person reads it; `pool index` itself runs with 1 to 3 whatever the plist says.
-        func checkNumbers() throws(PoolError) { try requireNumber("--encoders", encoders, in: 1...3, takes: "1, 2 or 3") }
+        func validate() throws { try requireNumber("--encoders", encoders, in: 1...3, takes: "1, 2 or 3") }
 
         func run() async throws {
             let format = output.resolved
             try await runCommand(format: format) { [encoders] () throws(PoolError) in
-                try checkNumbers()
                 guard let executable = Bundle.main.executableURL?.resolvingSymlinksInPath().path else { throw .io("pool could not find its own path") }
                 let plist: [String: Any] = [
                     "Label": ServiceCommand.label,
@@ -634,12 +640,11 @@ struct BenchCommand: AsyncParsableCommand {
 
     @OptionGroup var output: OutputOptions
 
-    func checkNumbers() throws(PoolError) { try requireNumber("--count", count, in: 1..., takes: "1 photo or more") }
+    func validate() throws { try requireNumber("--count", count, in: 1..., takes: "1 photo or more") }
 
     func run() async throws {
         let format = output.resolved
         try await runCommand(format: format) { [count, lanes, videos, icloud, faces, faceModelFolder, background, model] () throws(PoolError) in
-            try checkNumbers()
             if let background {
                 let budgets = try background.split(separator: ",").map { entry throws(PoolError) -> Double in
                     guard let seconds = Double(entry), seconds.isFinite, (0...3600).contains(seconds) else {
@@ -811,7 +816,7 @@ struct LabelCommand: AsyncParsableCommand {
     }
 }
 
-struct CategoriesCommand: AsyncParsableCommand {
+struct CategoriesCommand: AsyncParsableCommand, NeedsNoPrivacyGrant {
     static let configuration = CommandConfiguration(
         commandName: "categories",
         abstract: "Auto albums: photos sorted into food, people, nature, documents, and screenshots into music, posts, receipts and more.",

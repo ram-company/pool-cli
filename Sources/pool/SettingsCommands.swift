@@ -42,7 +42,7 @@ func decisionClient(_ id: String?, acceptUpload: Bool) throws(PoolError) -> Deci
     return client
 }
 
-struct KeysCommand: AsyncParsableCommand {
+struct KeysCommand: AsyncParsableCommand, NeedsNoPrivacyGrant {
     static let configuration = CommandConfiguration(
         commandName: "keys",
         abstract: "API keys for providers, kept in a file only you can read.",
@@ -50,7 +50,7 @@ struct KeysCommand: AsyncParsableCommand {
         defaultSubcommand: List.self,
     )
 
-    struct List: AsyncParsableCommand {
+    struct List: AsyncParsableCommand, NeedsNoPrivacyGrant {
         static let configuration = CommandConfiguration(abstract: "Which providers have a key, and where it comes from (never the key).")
         @OptionGroup var page: PageOptions
         @OptionGroup var output: OutputOptions
@@ -69,7 +69,7 @@ struct KeysCommand: AsyncParsableCommand {
         }
     }
 
-    struct Set: AsyncParsableCommand, Writes {
+    struct Set: AsyncParsableCommand, Writes, NeedsNoPrivacyGrant {
         static let configuration = CommandConfiguration(abstract: "Store a provider's key, read from stdin: `pbpaste | pool keys set gemini`.")
         @Argument(help: "A provider id from `pool providers`.") var provider: String
 
@@ -91,7 +91,7 @@ struct KeysCommand: AsyncParsableCommand {
         }
     }
 
-    struct Remove: AsyncParsableCommand, Writes {
+    struct Remove: AsyncParsableCommand, Writes, NeedsNoPrivacyGrant {
         static let configuration = CommandConfiguration(abstract: "Delete a provider's stored key.")
         @Argument(help: "A provider id from `pool providers`.") var provider: String
 
@@ -107,7 +107,7 @@ struct KeysCommand: AsyncParsableCommand {
     }
 }
 
-struct ConfigCommand: AsyncParsableCommand {
+struct ConfigCommand: AsyncParsableCommand, NeedsNoPrivacyGrant {
     static let configuration = CommandConfiguration(
         commandName: "config",
         abstract: "The settings file: which model, providers and deciders pool uses.",
@@ -116,12 +116,12 @@ struct ConfigCommand: AsyncParsableCommand {
         defaultSubcommand: Show.self,
     )
 
-    struct Path: ParsableCommand {
+    struct Path: ParsableCommand, NeedsNoPrivacyGrant {
         static let configuration = CommandConfiguration(abstract: "Where the settings file is.")
         func run() { print(PoolSettings.url.path) }
     }
 
-    struct Show: AsyncParsableCommand {
+    struct Show: AsyncParsableCommand, NeedsNoPrivacyGrant {
         static let configuration = CommandConfiguration(abstract: "Every setting in effect and where it comes from.")
         @OptionGroup var page: PageOptions
         @OptionGroup var output: OutputOptions
@@ -157,7 +157,7 @@ struct ConfigCommand: AsyncParsableCommand {
         }
     }
 
-    struct Get: AsyncParsableCommand {
+    struct Get: AsyncParsableCommand, NeedsNoPrivacyGrant {
         static let configuration = CommandConfiguration(abstract: "One setting's value in the file; nothing when it is unset.")
         @Argument(help: "For example search.model or providers.cloudflare.accountID.") var key: String
 
@@ -177,7 +177,7 @@ struct ConfigCommand: AsyncParsableCommand {
         }
     }
 
-    struct Set: AsyncParsableCommand, Writes {
+    struct Set: AsyncParsableCommand, Writes, NeedsNoPrivacyGrant {
         static let configuration = CommandConfiguration(abstract: "Set one setting, checked before it is written.")
         @Argument(help: "For example search.model or providers.cloudflare.accountID.") var key: String
         @Argument var value: String
@@ -197,7 +197,7 @@ struct ConfigCommand: AsyncParsableCommand {
         }
     }
 
-    struct Unset: AsyncParsableCommand, Writes {
+    struct Unset: AsyncParsableCommand, Writes, NeedsNoPrivacyGrant {
         static let configuration = CommandConfiguration(abstract: "Go back to the default for one setting.")
         @Argument var key: String
 
@@ -216,7 +216,7 @@ struct ConfigCommand: AsyncParsableCommand {
     }
 }
 
-struct ProvidersCommand: AsyncParsableCommand {
+struct ProvidersCommand: AsyncParsableCommand, NeedsNoPrivacyGrant {
     static let configuration = CommandConfiguration(
         commandName: "providers",
         abstract: "Where models run: the built-in providers and the ones in the settings file.",

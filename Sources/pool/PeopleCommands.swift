@@ -395,12 +395,11 @@ struct PeopleCommand: AsyncParsableCommand {
         @Option(help: "Smallest face, in pixels, that takes part.") var minPixels: Int?
         @Option(help: "Lowest capture quality that takes part.") var minQuality: Double?
         @Option(help: "Lowest sharpness that takes part.") var minSharpness: Double?
-        @Option(help: "faces (named in Photos, by where they are), photos (one named person, one face) or folders (a labelled folder sample).") var truth = "faces"
+        @Option(help: "faces (named in Photos, by where they are), photos (one named person, one face) or folders (a labelled folder sample).") var truth = PeopleScore.Truth.faces
         @Option(help: "Which face model's vectors to group.") var faceModel: String?
 
         func run() async throws {
             try await runCommand(format: .json) { [link, accept, merge, attach, attachMargin, minNeighbours, density, minPixels, minQuality, minSharpness, truth, faceModel] () throws(PoolError) in
-                guard let truth = PeopleScore.Truth(rawValue: truth) else { throw .query(.invalidArgument("--truth is faces, photos or folders.")) }
                 let (store, _) = try makeStore()
                 let source = faceModel.map(macInternals.faceSource(forModel:))
                 let tuned = FaceGrouping.Options.tuned(for: source ?? FaceEmbedders.appleSourceID)

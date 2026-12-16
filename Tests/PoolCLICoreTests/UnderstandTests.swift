@@ -45,7 +45,7 @@ import Testing
         query.allowPartial = true
         let results = try await search.results(for: query)
         let rows = try search.rows(for: results, query: query)
-        let page = searchPage(results, rows: rows, offset: query.offset, arguments: arguments, understood: nil, more: [])
+        let page = searchPage(results, rows: rows, query: query, arguments: arguments, understood: nil, more: [])
         // What `printMatches` built before this change, word for word.
         var before = [Next]()
         let shown = query.offset + rows.count
@@ -65,7 +65,7 @@ import Testing
         var query = try SearchCommand.parse(["--video"]).query()
         query.allowPartial = true
         let results = try await search.results(for: query)
-        let page = searchPage(results, rows: try search.rows(for: results, query: query), offset: 0, arguments: ["search", "--video"], understood: nil, more: [])
+        let page = searchPage(results, rows: try search.rows(for: results, query: query), query: query, arguments: ["search", "--video"], understood: nil, more: [])
         let date = ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: 1_720_000_000))
         #expect(Output.envelope("pool.search/1", page.document, next: page.next)
             == #"{"data":{"coverage":{"embedded":0,"failed":0,"located":0,"total":4},"matches":[{"date":"\#(date)","favorite":false,"id":"video","kind":"video","localDate":"\#(page.document.matches.first?.localDate ?? "")","screenshot":false}],"partial":true,"ranked":false,"totalCount":1},"next":[{"command":"pool status","why":"The index is still growing; later searches find more."}],"schema":"pool.search/1","success":true}"#)

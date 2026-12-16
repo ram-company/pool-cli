@@ -104,7 +104,7 @@ struct IndexCommand: AsyncParsableCommand, Writes {
 
     /// A pass hands these to the pipeline as they are, which has no answer for a count below nothing. Not `--encoders`:
     /// the pipeline runs with 1 to 3 whatever is asked, and a service installed with another number must keep starting.
-    func checkNumbers() throws(PoolError) {
+    func validate() throws {
         if let limit { try requireNumber("--limit", limit, in: 0..., takes: "0 or more photos") }
         try requireNumber("--interval", interval, in: 1..., takes: "1 second or more")
         try requireNumber("--remote-workers", remoteWorkers, in: 0...1024, takes: "0 to 1024")
@@ -116,7 +116,6 @@ struct IndexCommand: AsyncParsableCommand, Writes {
         if watch { signal(SIGPIPE, SIG_DFL) }
         // A newer index refuses every pass, so the watching service stops for good instead of restarting.
         try await runCommand(format: format, stopsCleanly: { [watch] in watch && $0 == .newerIndex }) { [folder, retryFailures, limit, watch, interval, encoders, remoteWorkers, noICloud, videos, creators, readText, describe, describer, acceptUpload, people, faceModel, areas, radius, photos, model] () throws(PoolError) in
-            try checkNumbers()
             // The on-demand jobs run where the filters and areas point.
             var asked = PhotoQuery()
             try photos.apply(to: &asked)

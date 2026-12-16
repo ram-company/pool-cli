@@ -34,16 +34,16 @@ enum RunRecord {
     /// refused: that line's words may be anything, so its options are left out. Nothing here may fail
     /// or slow the command.
     static func finish(exitCode: Int32, command: (any ParsableCommand.Type)?) {
-        let reading = Usage.read(Argv.typed, in: Pool.tree)
+        let reading = Usage.read(Argv.typed)
         let words = reading.path.dropFirst()
         // The debug print shows what would be recorded even where nothing is, a CI run included: it is
         // how anyone, and the end-to-end run, checks that an event holds nothing that was typed.
         let debug = ProcessInfo.processInfo.environment["POOL_TELEMETRY_DEBUG"].map { !$0.isEmpty && $0 != "0" } ?? false
         guard records(Array(words)), debug || off == nil else { return }
-        // A fixed width: the help is read, not shown, and the renderer has no room in a very narrow terminal.
         // Help is every command's and --version is pool's own; both end the parse before there is a command to ask.
+        // INVARIANT: the root takes no option besides those, and its description would hold every command's.
         let builtIn: Set<String> = words.isEmpty ? ["--help", "--version"] : ["--help"]
-        let known = (command.map { Telemetry.options(inHelp: Pool.helpMessage(for: $0, includeHidden: true, columns: 100)) } ?? [])
+        let known = (command.flatMap { $0 == Pool.self ? nil : Pool.description(of: $0) }.map(Telemetry.options(in:)) ?? [])
             .union(parsedOrAsked(exitCode) ? builtIn : [])
         let elapsed = (ContinuousClock.now - started).components
         let event = Telemetry.Event(
@@ -80,7 +80,7 @@ enum RunRecord {
     }
 }
 
-struct TelemetryCommand: AsyncParsableCommand {
+struct TelemetryCommand: AsyncParsableCommand, NeedsNoPrivacyGrant {
     static let configuration = CommandConfiguration(
         commandName: "telemetry",
         abstract: "Anonymous usage counts: whether they are on, what is waiting to be sent, and how to turn them off.",
@@ -94,7 +94,7 @@ struct TelemetryCommand: AsyncParsableCommand {
         defaultSubcommand: Status.self,
     )
 
-    struct Status: AsyncParsableCommand {
+    struct Status: AsyncParsableCommand, NeedsNoPrivacyGrant {
         static let configuration = CommandConfiguration(abstract: "Whether usage counts are recorded, and exactly what is waiting to be sent.")
         @OptionGroup var output: DocumentOptions
 
@@ -111,7 +111,7 @@ struct TelemetryCommand: AsyncParsableCommand {
         }
     }
 
-    struct Enable: AsyncParsableCommand, Writes {
+    struct Enable: AsyncParsableCommand, Writes, NeedsNoPrivacyGrant {
         static let configuration = CommandConfiguration(abstract: "Record usage counts again.")
         @OptionGroup var output: DocumentOptions
 
@@ -129,7 +129,7 @@ struct TelemetryCommand: AsyncParsableCommand {
         }
     }
 
-    struct Disable: AsyncParsableCommand, Writes {
+    struct Disable: AsyncParsableCommand, Writes, NeedsNoPrivacyGrant {
         static let configuration = CommandConfiguration(abstract: "Stop recording usage counts, and forget the install id and whatever was waiting.")
         @OptionGroup var output: DocumentOptions
 
@@ -146,7 +146,7 @@ struct TelemetryCommand: AsyncParsableCommand {
     }
 
     /// What `RunRecord.startSend` runs. Prints nothing: nobody is reading.
-    struct Flush: AsyncParsableCommand {
+    struct Flush: AsyncParsableCommand, NeedsNoPrivacyGrant {
         static let configuration = CommandConfiguration(abstract: "Send what is waiting.", shouldDisplay: false)
 
         func run() async throws {

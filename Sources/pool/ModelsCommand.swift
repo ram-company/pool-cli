@@ -209,12 +209,11 @@ struct ModelsCommand: AsyncParsableCommand {
         static let configuration = CommandConfiguration(commandName: "time-text", shouldDisplay: false)
 
         @Argument var id: String
-        @Option var units: String
+        @Option var units: ComputeUnits
         @Option var folder: String?
 
         func run() async throws {
             try await runCommand(format: .json) { [id, units, folder] () throws(PoolError) in
-                guard let units = ComputeUnits(rawValue: units) else { throw .query(.invalidArgument("Unknown units \(units).")) }
                 if let folder {
                     print(try await SearchModel.timeTextQuery(on: units, folder: URL(filePath: folder)))
                 } else {

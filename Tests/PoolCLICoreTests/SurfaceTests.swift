@@ -1,29 +1,44 @@
+import ArgumentParser
 import Foundation
+@_spi(PoolCLI) @testable import pool
 @_spi(PoolCLI) @testable import PoolCLICore
 import Testing
 
 @Suite(.hermetic) struct UsageTests {
-    private let tree = CommandNode("pool", children: [
-        CommandNode("search"), CommandNode("similar"), CommandNode("bench", isHidden: true),
-        CommandNode("people", children: [CommandNode("list"), CommandNode("groups"), CommandNode("models", children: [CommandNode("list"), CommandNode("install")])]),
-    ])
-
     @Test func theCommandIsTheWordsThatNameOneAndSearchTextIsNeverATypo() {
-        #expect(Usage.read(["search", "serach", "--limit", "3"], in: tree) == Usage.Reading(path: ["pool", "search"], stray: nil, suggestions: []))
-        #expect(Usage.read(["people", "models", "install", "sface"], in: tree).command == "pool people models install")
-        #expect(Usage.read(["--version"], in: tree).path == ["pool"])
-        #expect(Usage.read(["people", "--json"], in: tree).help.command == "pool people --help")
+        #expect(Usage.read(["search", "serach", "--limit", "3"]) == Usage.Reading(path: ["pool", "search"], stray: nil, suggestions: []))
+        #expect(Usage.read(["people", "models", "install", "sface"]).command == "pool people models install")
+        #expect(Usage.read(["--version"]).path == ["pool"])
+        #expect(Usage.read(["people", "--json"]).help.command == "pool people --help")
     }
 
     @Test func aMistypedCommandIsNamedWithTheCommandsItIsCloseTo() {
-        let root = Usage.read(["serach", "a dog"], in: tree)
+        let root = Usage.read(["serach", "a dog"])
         #expect(root.stray == "serach" && root.suggestions == ["search"] && root.command == "pool")
-        let nested = Usage.read(["people", "lst"], in: tree)
+        let nested = Usage.read(["people", "lst"])
         #expect(nested.stray == "lst" && nested.suggestions == ["list"] && nested.help.command == "pool people --help")
         // Nothing close is nothing offered, and a hidden command is never offered.
-        #expect(Usage.read(["people", "Anna"], in: tree).suggestions.isEmpty)
-        #expect(Usage.read(["bnch"], in: tree).suggestions.isEmpty)
-        #expect(Usage.read(["bench"], in: tree).stray == nil)
+        #expect(Usage.read(["people", "Anna"]).suggestions.isEmpty)
+        #expect(Usage.read(["bnch"]).suggestions.isEmpty)
+        #expect(Usage.read(["bench"]).stray == nil)
+    }
+
+    /// The walk is over the commands as registered, so it names every one the parser takes.
+    @Test func everyRegisteredCommandReadsAsItself() {
+        func walk(_ command: any ParsableCommand.Type, path: [String]) {
+            #expect(Usage.read(Array(path.dropFirst())) == Usage.Reading(path: path, stray: nil, suggestions: []))
+            for child in command.configuration.subcommands { walk(child, path: path + [child._commandName]) }
+        }
+        walk(Pool.self, path: ["pool"])
+    }
+
+    /// A refused line is answered in the format it asked for, read by the parser with every other word left aside.
+    @Test func aRefusedLineIsAnsweredInTheFormatItAskedFor() {
+        #expect(OutputOptions.wantsText(["search", "--format", "ids", "--limt", "3"]))
+        #expect(OutputOptions.wantsText(["serach", "--format=table", "a dog"]))
+        #expect(!OutputOptions.wantsText(["search", "--format", "table", "--json", "--bogus"]))
+        #expect(!OutputOptions.wantsText(["search", "--format", "json", "--bogus"]))
+        #expect(OutputOptions.wantsText(["search", "--format", "table", "--bogus", "--", "--json"]))
     }
 
     @Test func closeMeansAnEditOrTwoOrTheStartOfTheWord() {

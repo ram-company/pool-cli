@@ -20,17 +20,21 @@ extension PeopleCommand {
                 """,
         )
 
-        @Option(help: "How to show pictures: auto, kitty, iterm, blocks or none.") var images = "auto"
+        @Option(help: ArgumentHelp("How to show pictures.", valueName: "auto|kitty|iterm|blocks|none")) var images = Images.auto
         @Option(help: ArgumentHelp("Only groups with at least this many faces. 5 by default, the groups worth a person's time; `pool people groups` lists the smaller ones.", valueName: "n")) var minFaces = 5
         @Flag(help: "Start with the \"same person?\" questions.") var same = false
         @OptionGroup var output: OutputOptions
+
+        /// As the terminal answers, or one way forced.
+        enum Images: String, ExpressibleByArgument, CaseIterable {
+            case auto, kitty, iterm, blocks, none
+        }
 
         func run() async throws {
             let format = output.resolved
             try await runCommand(format: format, endSignals: false) { [images, minFaces, same] () throws(PoolError) in
                 guard isatty(STDIN_FILENO) == 1, isatty(STDOUT_FILENO) == 1 else { throw .people(.noTerminal) }
-                let forced = images == "auto" ? nil : TerminalImages.Mode(rawValue: images)
-                guard images == "auto" || forced != nil else { throw .query(.invalidArgument("--images is auto, kitty, iterm, blocks or none.")) }
+                let forced = TerminalImages.Mode(rawValue: images.rawValue)
                 let desk = PeopleDesk(store: try makeStore().0)
                 var review = try PeopleReview(desk: desk, minimumFaces: minFaces, samePass: same)
                 if case .finished = review.screen {
