@@ -140,9 +140,12 @@ claude-plugin/        The one plugin folder, `pool` (shown as Pool CLI): what th
                          Anthropic's directory lists (plugin path `claude-plugin`), and where `npx skills add` finds the skill
                          through that marketplace. Its own folder because a plugin installs its whole folder and the directory
                          scans it. `skills/pool/SKILL.md` is a short overview that sends the agent to `pool skill` first, so the
-                         installed guide wins; keep its commands to stable ones. The README is the listing text. Keep the name `pool`:
+                         installed guide wins; keep its commands to stable ones. `hooks/consent.sh` turns a `pool` command
+                         carrying an agreement flag (`Argv.agreements`) into a question for the person in every permission
+                         mode (`ClaudePluginTests` holds it to that list). The README is the listing text. Keep the name `pool`:
                          installs and the skill's `/pool:pool` are keyed by it. Its `version` equals
-                         `CFBundleShortVersionString` (`ClaudePluginTests`)
+                         `CFBundleShortVersionString`, and Claude Code offers a plugin update only when it changes
+                         (`ClaudePluginTests`)
 SECURITY.md, CONTRIBUTING.md  How to report a vulnerability, and that contributions come under Apache-2.0
 CHANGELOG.md          What each release changed, for the people who install it; a release's notes are its section
 Tests/PoolCLICoreTests/ Swift Testing suites for the CLI's libraries; PoolKit and the platform package are tested where
