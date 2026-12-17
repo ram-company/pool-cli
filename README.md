@@ -54,12 +54,13 @@ You need a Mac with Apple silicon on macOS 26 or later.
 
 ### Your agent
 
-In Claude Code, install the plugin:
+In Claude Code (2.1.275 or later), install the plugin, which adds the skill:
 
 ```text
-/plugin marketplace add ram-company/pool-cli
-/plugin install pool@pool
+/plugin install pool --marketplace ram-company/pool-cli
 ```
+
+On an older Claude Code, run `/plugin marketplace add ram-company/pool-cli`, then `/plugin install pool@pool`.
 
 Codex, Cursor and other coding agents get the skill (it needs Node.js):
 

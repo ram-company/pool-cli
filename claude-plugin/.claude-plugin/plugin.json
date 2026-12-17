@@ -9,6 +9,7 @@
     "url": "https://pool.day"
   },
   "homepage": "https://pool.day/cli",
+  "documentationUrl": "https://docs.pool.day/cli",
   "repository": "https://github.com/ram-company/pool-cli",
   "license": "Apache-2.0",
   "icon": "./.claude-plugin/icon.png",
