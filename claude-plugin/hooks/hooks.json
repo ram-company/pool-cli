@@ -1,0 +1,18 @@
+{
+  "description": "Puts a pool command that carries the person's consent (--yes, --accept-upload, --accept-license, --ask-again) in front of the person, whatever the permission mode.",
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "${CLAUDE_PLUGIN_ROOT}/hooks/consent.sh",
+            "args": [],
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

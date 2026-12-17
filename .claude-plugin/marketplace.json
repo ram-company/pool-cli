@@ -2,5 +2,11 @@
   "name": "pool",
   "owner": { "name": "Random Access Memories Co.", "email": "hey@pool.day" },
   "description": "Pool: search your Mac's photos from your coding agent.",
-  "plugins": [{ "name": "pool", "source": "./claude-plugin" }]
+  "plugins": [
+    {
+      "name": "pool",
+      "source": "./claude-plugin",
+      "description": "Teaches the agent to find, check and show photos on this Mac with the pool CLI, and asks the person before any command that carries their consent."
+    }
+  ]
 }
