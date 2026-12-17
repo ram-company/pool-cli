@@ -65,7 +65,7 @@ The plugin adds the skill. In Claude Code:
 /plugin install pool --marketplace ram-company/pool-cli
 ```
 
-That needs Claude Code 2.1.275 or later; on an older one, run `claude plugin marketplace add ram-company/pool-cli` and `claude plugin install pool@pool`. `/plugin update pool` brings a new version of the skill after pool updates.
+That needs Claude Code 2.1.275 or later; on an older one, run `claude plugin marketplace add ram-company/pool-cli` and `claude plugin install pool@pool`. After pool updates, `claude plugin update pool@pool` brings the skill that matches it.
 
 ## Codex, Cursor and other agents
 
