@@ -4,6 +4,8 @@ Each release of `pool` has a section here, newest first. A release's notes on Gi
 
 ## 0.2.16
 
+- `pool` is built with PoolKit 0.6.5, with the fixes its release notes list. The index's format on disk is unchanged.
+- The Claude plugin installs in one line, `/plugin install pool --marketplace ram-company/pool-cli`, and its skill covers setup, search, sheets and privacy, and when to ask the person. A hook puts any `pool` command that carries an agreement flag (`--yes`, `--accept-upload`, `--accept-license`, `--ask-again`) to the person before it runs, in every permission mode.
 - A `pool index --watch` or background service that ran for more than a day no longer loses the usage counts waiting with it: a run's length is sent as a day at most, which is the most the collector takes, and events kept by an earlier version are bounded the same way.
 - `pool config show` lists `telemetry.enabled` with the other settings.
 - `pool config set telemetry.enabled false` forgets the install id and what was waiting to be sent, as `pool telemetry disable` does. The settings file is now written the way the keys file is: readable only by you from the moment it is created.
