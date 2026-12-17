@@ -78,7 +78,8 @@ import Testing
         #expect(applicable.contains(.kind(.video)) && applicable.contains { if case .dates = $0 { true } else { false } })
         let flags = understood.applicable.flatMap { understood.flags(for: $0) ?? [] }
         #expect(flags == ["--video", "--from", "2024-01-01", "--to", "2025-01-01"])
-        let command = Understanding.command(typed: ["search", "--understand", "--apply-understood", text, "--limit", "5"], text: text, adding: flags, searching: understood.searchedText)
+        let typed = ["search", "--understand", "--apply-understood", text, "--limit", "5"]
+        let command = Understanding.command(typed: typed, textAt: SearchCommand.textIndex(in: typed, text: text), adding: flags, searching: understood.searchedText)
         #expect(command == ["search", "--limit", "5", "--video", "--from", "2024-01-01", "--to", "2025-01-01", "beach"])
         // Parsed as typed, the command is the query the readings make: a later page replays it exactly.
         let replayed = try SearchCommand.parse(Array(command.dropFirst())).query()
@@ -133,11 +134,16 @@ import Testing
     }
 
     @Test func theTextKeepsItsPlaceAmongTheOptionsAndAfterATerminator() {
-        #expect(Understanding.command(typed: ["search", "--understand", "--", "-30 degrees videos"], text: "-30 degrees videos", adding: ["--video"], searching: "-30 degrees")
+        func command(_ typed: [String], _ text: String, adding flags: [String], searching searched: String?) -> [String] {
+            Understanding.command(typed: typed, textAt: SearchCommand.textIndex(in: typed, text: text), adding: flags, searching: searched)
+        }
+        #expect(command(["search", "--understand", "--", "-30 degrees videos"], "-30 degrees videos", adding: ["--video"], searching: "-30 degrees")
             == ["search", "--video", "--", "-30 degrees"])
-        #expect(Understanding.command(typed: ["search", "--understand", "videos"], text: "videos", adding: ["--video"], searching: nil) == ["search", "--video"])
-        // An option's value that equals the text is left alone: the text comes after it.
-        #expect(Understanding.command(typed: ["search", "--caption", "videos", "videos", "--understand"], text: "videos", adding: ["--video"], searching: nil)
+        #expect(command(["search", "--understand", "videos"], "videos", adding: ["--video"], searching: nil) == ["search", "--video"])
+        // An option's value that equals the text is left alone, after the text as before it.
+        #expect(command(["search", "--caption", "videos", "videos", "--understand"], "videos", adding: ["--video"], searching: nil)
             == ["search", "--caption", "videos", "--video"])
+        #expect(command(["search", "--understand", "paris", "--place", "paris"], "paris", adding: [], searching: "paris")
+            == ["search", "--place", "paris", "paris"])
     }
 }

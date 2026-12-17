@@ -15,7 +15,7 @@ The labels file maps each label to a sentence saying what belongs under it:
 }
 ```
 
-Each line of output has the photo's `id`, the chosen `label`, every label's probability and the tokens billed. Nothing is stored in the index, so keep the output if you need it.
+Each line of output has the photo's `id`, the chosen `label`, every label's probability and the tokens billed. Nothing is stored in the index, so keep the output if you need it. The photos are chosen with the filters, `--limit` and `--offset`, newest first unless `--sort oldest`; `--distinct` leaves out near-duplicates. When the decider fails every photo of a page it was asked about the same way (it is not running, or its key is refused), `pool label` stops with that error.
 
 ## Which decision model
 

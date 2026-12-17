@@ -172,7 +172,7 @@ public enum Images: Sendable {
             func startNext() {
                 guard let (index, record) = waiting.next() else { return }
                 let source = sources[record.source]
-                // Swift 6.4.2 -O gave every task index 0 when this typed `do`/`catch` sat inside the task (POOL-2092).
+                // Swift 6.4.2 -O gave every task index 0 when this typed `do`/`catch` sat inside the task.
                 group.addTask { (index, await image(of: record, from: source, longSide: CGFloat(longSide), onThisMacOnly: onThisMacOnly)) }
             }
             for _ in 0..<exportsAtOnce { startNext() }
@@ -256,7 +256,7 @@ public enum Images: Sendable {
         localOnly: Bool = false,
     ) async throws(PoolError) -> [String: CGImage] {
         let sources = try resolveSources(for: records)
-        return await withTaskGroup(of: (String, CGImage?).self) { group in
+        let images = await withTaskGroup(of: (String, CGImage?).self) { group in
             for record in records {
                 let source = sources[record.source]
                 let moment = moments[record.id]
@@ -272,6 +272,9 @@ public enum Images: Sendable {
             for await (id, image) in group { images[id] = image }
             return images
         }
+        // A load a stop cut short is missing, not unloadable: what was asked for is not all here.
+        guard !Task.isCancelled else { throw .cancelled }
+        return images
     }
 
     private static func aspectFit(_ size: CGSize, in frame: CGRect) -> CGRect {

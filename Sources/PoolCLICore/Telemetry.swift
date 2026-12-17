@@ -18,6 +18,7 @@ public struct Telemetry: Sendable {
         /// `ok`, or the stable code of the error the command ended with.
         public var outcome: String
         public var exitCode: Int32
+        /// At most a day, the most the collector takes: a watcher runs for days, and one event out of range loses its whole batch.
         public var milliseconds: Int
         /// Whether the output went to a terminal: a person, as opposed to a pipe or an agent.
         public var interactive: Bool
@@ -36,12 +37,15 @@ public struct Telemetry: Sendable {
             self.options = options
             self.outcome = outcome
             self.exitCode = exitCode
-            self.milliseconds = milliseconds
+            self.milliseconds = Self.bounded(milliseconds)
             self.interactive = interactive
             self.version = version
             self.system = system
             self.architecture = architecture
         }
+
+        static let longest = 86_400_000
+        static func bounded(_ milliseconds: Int) -> Int { min(max(milliseconds, 0), longest) }
     }
 
     /// Why nothing is recorded, in the order checked: the person's word first.
@@ -167,8 +171,8 @@ public struct Telemetry: Sendable {
     /// Whether the entry is the telemetry file, or a save of it a crash left unfinished, by its own
     /// word and not by its name alone: `pool uninstall` removes only these.
     static func owns(_ name: String, _ file: URL) -> Bool {
-        guard name == fileName || (name.hasPrefix(fileName + ".") && name.hasSuffix(PrivateFile.partialSuffix)) else { return false }
-        return (try? load(from: file)) != nil
+        let isOwn = { (file: URL) in (try? load(from: file)) != nil }
+        return name == fileName ? isOwn(file) : PrivateFile.isUnfinishedSave(name, of: fileName, at: file, isOwn: isOwn)
     }
 
     /// Nil when there is no file; a file that is not pool's is an error, never overwritten.
@@ -176,10 +180,12 @@ public struct Telemetry: Sendable {
         guard FileManager.default.fileExists(atPath: file.path) else { return nil }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        guard let data = FileManager.default.contents(atPath: file.path), let stored = try? decoder.decode(Stored.self, from: data),
+        guard let data = FileManager.default.contents(atPath: file.path), var stored = try? decoder.decode(Stored.self, from: data),
               stored.format == format else {
             throw .io("The file at \(file.path) is not pool's telemetry file, so pool leaves it as it is.")
         }
+        // Events an older pool kept without the bound.
+        for index in stored.events.indices { stored.events[index].milliseconds = Event.bounded(stored.events[index].milliseconds) }
         return stored
     }
 

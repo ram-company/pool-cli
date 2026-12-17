@@ -83,13 +83,14 @@ public struct PeopleReview: Sendable {
     private mutating func advance() throws(PoolError) {
         // The snapshot an answer carries is read before the faces the card shows: when anything moves
         // in between, the answer is refused, never taken for what is now there.
-        let groups = try desk.reviewable(minimumFaces: minimumFaces)
-        people = try desk.list(includingHidden: true)
+        let reading = try desk.read()
+        let groups = try desk.reviewable(minimumFaces: minimumFaces, in: reading)
+        people = try desk.list(includingHidden: true, in: reading)
         let open = groups.filter { !skipped.contains($0.group.id) }
         if let next = open.first {
             total = groups.count
             position = groups.count - open.count + 1
-            screen = .who(Card(group: next.group, seen: next.seen, faces: try desk.sheetFaces(for: [next.group.id], count: Self.shown)))
+            screen = .who(Card(group: next.group, seen: next.seen, faces: try desk.sheetFaces(for: [next.group.id], count: Self.shown, in: reading)))
             return
         }
         let alike = groups.filter { $0.group.looksLike != nil }
@@ -103,8 +104,8 @@ public struct PeopleReview: Sendable {
         }
         screen = .same(Pair(
             group: next.group, seen: next.seen, likeness: likeness,
-            groupFaces: try desk.sheetFaces(for: [next.group.id], count: Self.shown),
-            personFaces: try desk.sheetFaces(for: [likeness.person], count: Self.shown)))
+            groupFaces: try desk.sheetFaces(for: [next.group.id], count: Self.shown, in: reading),
+            personFaces: try desk.sheetFaces(for: [likeness.person], count: Self.shown, in: reading)))
     }
 
     private enum Attempt {

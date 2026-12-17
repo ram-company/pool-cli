@@ -93,12 +93,12 @@ import Testing
         #expect(record.people.count == 1)
 
         // Someone Photos already names counts as taken too, and merging joins the record to them.
-        let known = [ImportedPerson(key: "ABCD-1", name: "Max")]
-        let taken = #expect(throws: PeopleError.self) { try record.apply(.name(faces: [anchor], name: "max", merge: false), imported: known) }
+        let known = [ImportedPerson(key: "ABCD-1", name: "Robin")]
+        let taken = #expect(throws: PeopleError.self) { try record.apply(.name(faces: [anchor], name: "robin", merge: false), imported: known) }
         #expect(taken.map(PoolError.init)?.code == "people.name_taken")
-        let adopted = try record.apply(.name(faces: [anchor], name: "max", merge: true), imported: known)
-        #expect(adopted.person?.name == "Max")
-        #expect(record.person(named: "Max")?.imported == "ABCD-1")
+        let adopted = try record.apply(.name(faces: [anchor], name: "robin", merge: true), imported: known)
+        #expect(adopted.person?.name == "Robin")
+        #expect(record.person(named: "Robin")?.imported == "ABCD-1")
     }
 
     @Test func aRenameChangesOnlyWhatAPersonGoesByAndUndoPutsTheNameBack() throws {
@@ -115,8 +115,8 @@ import Testing
         #expect(taken.map(PoolError.init)?.code == "query.invalid_argument" && taken.map(PoolError.init)?.message.contains("pool people merge Anna --into Bob") == true)
         #expect(#expect(throws: PeopleError.self) { try record.apply(.rename(.known("p1"), to: "Anna")) }.map(PoolError.init)?.code == "query.invalid_argument")
         #expect(#expect(throws: PeopleError.self) { try record.apply(.rename(.known("p1"), to: "g12")) }.map(PoolError.init)?.code == "query.invalid_argument")
-        let known = [ImportedPerson(key: "ABCD-1", name: "Max")]
-        #expect(#expect(throws: PeopleError.self) { try record.apply(.rename(.known("p1"), to: "max"), imported: known) }.map(PoolError.init)?.code == "query.invalid_argument")
+        let known = [ImportedPerson(key: "ABCD-1", name: "Robin")]
+        #expect(#expect(throws: PeopleError.self) { try record.apply(.rename(.known("p1"), to: "robin"), imported: known) }.map(PoolError.init)?.code == "query.invalid_argument")
         // Their own name in another case is a rename like any other.
         #expect(try record.apply(.rename(.known("p1"), to: "ANNA")).person?.name == "ANNA")
 
@@ -150,7 +150,7 @@ import Testing
         #expect(record.decisions.count == 5)
         #expect(record.effective.map(\.id) == [1])
         // A new person never takes an id that was used before.
-        #expect(try record.apply(.name(faces: [anchor], name: "Cem", merge: false)).person?.id == "p3")
+        #expect(try record.apply(.name(faces: [anchor], name: "Casey", merge: false)).person?.id == "p3")
     }
 }
 
@@ -245,18 +245,18 @@ import Testing
     @Test func aloneNeedsThePhotoReadForFaces() async throws {
         let world = try PeopleWorld()
         var faces = MadeUpFaces()
-        // Photos names Max in three photos: one no face pass has read, one read with his face where
+        // Photos names Robin in three photos: one no face pass has read, one read with their face where
         // Photos puts it, one read in which no face was found.
         _ = try world.store.sync([record("unread")], source: "a")
         try world.add(photo: "solo", faces: [(FaceBox(x: 0.3, y: 0.3, width: 0.4, height: 0.4), faces.face(around: faces.direction(1), noise: 0.04))])
         try world.add(photo: "faceless", faces: [])
         let photos = ["unread", "solo", "faceless"]
-        try world.store.syncNamedFaces(photos.map { NamedFace(person: "AAAA-1111", name: "Max", isOwner: false, photo: $0, x: 0.5, y: 0.5) }, source: "a")
-        try world.store.syncAlbums([PhotoAlbum(id: "AAAA-1111", title: "Max", kind: .person, photoIDs: photos)], source: "a")
+        try world.store.syncNamedFaces(photos.map { NamedFace(person: "AAAA-1111", name: "Robin", isOwner: false, photo: $0, x: 0.5, y: 0.5) }, source: "a")
+        try world.store.syncAlbums([PhotoAlbum(id: "AAAA-1111", title: "Robin", kind: .person, photoIDs: photos)], source: "a")
         let search = Search(store: world.store, embedding: EmbeddingService(model: .siglip2))
 
         var query = PhotoQuery()
-        query.people = ["Max"]
+        query.people = ["Robin"]
         query.limit = 100
         #expect(Set(try await search.results(for: query).matches.map(\.photo.id)) == Set(photos))
 
@@ -483,71 +483,71 @@ import Testing
 
     @Test func namesFromPhotosAreSuggestionsThatTheOwnersWordBeats() throws {
         let (world, _) = try world()
-        // Photos names the first person "Naz" in nine photos by where the face is, and the second "Max" in two photos without a place.
-        let named = (0..<9).map { NamedFace(person: "AAAA-1111", name: "Naz", isOwner: false, photo: "photo-1-\($0)", x: 0.5, y: 0.5) }
+        // Photos names the first person "Sam" in nine photos by where the face is, and the second "Robin" in two photos without a place.
+        let named = (0..<9).map { NamedFace(person: "AAAA-1111", name: "Sam", isOwner: false, photo: "photo-1-\($0)", x: 0.5, y: 0.5) }
         try world.store.syncNamedFaces(named, source: "a")
         try world.store.syncAlbums([
-            PhotoAlbum(id: "AAAA-1111", title: "Naz", kind: .person, photoIDs: (0..<9).map { "photo-1-\($0)" }),
-            PhotoAlbum(id: "BBBB-2222", title: "Max", kind: .me, photoIDs: ["photo-2-0", "photo-2-1"]),
+            PhotoAlbum(id: "AAAA-1111", title: "Sam", kind: .person, photoIDs: (0..<9).map { "photo-1-\($0)" }),
+            PhotoAlbum(id: "BBBB-2222", title: "Robin", kind: .me, photoIDs: ["photo-2-0", "photo-2-1"]),
         ], source: "a")
 
         // The whole group takes the name most of its named faces carry: twelve photos, not nine.
         var people = try world.desk.list()
-        #expect(people.map { [$0.name, $0.kind, $0.origin, "\($0.photos)"] } == [["Naz", "person", "photos", "12"], ["Max", "me", "photos", "2"]])
+        #expect(people.map { [$0.name, $0.kind, $0.origin, "\($0.photos)"] } == [["Sam", "person", "photos", "12"], ["Robin", "me", "photos", "2"]])
         let group = try world.group(of: 1)
-        #expect(try world.desk.groups().first { $0.id == group }.map { [$0.person ?? "", "\($0.suggested)"] } == ["Naz", "true"])
-        #expect(try world.current().person(matching: "me")?.name == "Max")
+        #expect(try world.desk.groups().first { $0.id == group }.map { [$0.person ?? "", "\($0.suggested)"] } == ["Sam", "true"])
+        #expect(try world.current().person(matching: "me")?.name == "Robin")
 
         // Confirming the suggestion needs no --merge; another name for the group beats Photos.
-        #expect(#expect(throws: PoolError.self) { _ = try world.desk.name(try world.group(of: 2), as: "naz") }?.code == "people.name_taken")
-        _ = try world.desk.name(group, as: "Naz")
+        #expect(#expect(throws: PoolError.self) { _ = try world.desk.name(try world.group(of: 2), as: "sam") }?.code == "people.name_taken")
+        _ = try world.desk.name(group, as: "Sam")
         people = try world.desk.list()
-        #expect(people.first.map { [$0.name, $0.origin, "\($0.photos)"] } == ["Naz", "both", "12"])
+        #expect(people.first.map { [$0.name, $0.origin, "\($0.photos)"] } == ["Sam", "both", "12"])
         _ = try world.desk.undo()
-        _ = try world.desk.name(group, as: "Deniz")
+        _ = try world.desk.name(group, as: "Jordan")
         people = try world.desk.list()
-        #expect(people.map { [$0.name, "\($0.photos)"] } == [["Deniz", "12"], ["Max", "2"], ["Naz", "0"]])
+        #expect(people.map { [$0.name, "\($0.photos)"] } == [["Jordan", "12"], ["Robin", "2"], ["Sam", "0"]])
 
-        // The owner says a photo Photos lists is not Max.
+        // The owner says a photo Photos lists is not Robin.
         _ = try world.desk.removePhoto("photo-2-1", from: "me")
-        #expect(try world.current().person(matching: "Max")?.photoRows.count == 1)
+        #expect(try world.current().person(matching: "Robin")?.photoRows.count == 1)
     }
 
     @Test func renamingKeepsAPersonsPhotosAndReachesSomeoneOnlyPhotosNames() throws {
         let (world, _) = try world()
-        let named = (0..<9).map { NamedFace(person: "AAAA-1111", name: "Naz", isOwner: false, photo: "photo-1-\($0)", x: 0.5, y: 0.5) }
+        let named = (0..<9).map { NamedFace(person: "AAAA-1111", name: "Sam", isOwner: false, photo: "photo-1-\($0)", x: 0.5, y: 0.5) }
         try world.store.syncNamedFaces(named, source: "a")
-        try world.store.syncAlbums([PhotoAlbum(id: "AAAA-1111", title: "Naz", kind: .person, photoIDs: (0..<9).map { "photo-1-\($0)" })], source: "a")
-        _ = try world.desk.name(try world.group(of: 2), as: "Denis")
+        try world.store.syncAlbums([PhotoAlbum(id: "AAAA-1111", title: "Sam", kind: .person, photoIDs: (0..<9).map { "photo-1-\($0)" })], source: "a")
+        _ = try world.desk.name(try world.group(of: 2), as: "Jordon")
 
-        #expect(try world.desk.rename("Denis", to: "Deniz").message == "Denis is Deniz now.")
-        #expect(try world.desk.list().map { [$0.name, "\($0.photos)", $0.origin] } == [["Naz", "12", "photos"], ["Deniz", "10", "pool"]])
-        #expect(try world.photos(of: "Deniz") == [2: 10])
-        #expect(#expect(throws: PoolError.self) { _ = try world.desk.rename("Deniz", to: "naz") }?.message.contains("--into Naz") == true)
+        #expect(try world.desk.rename("Jordon", to: "Jordan").message == "Jordon is Jordan now.")
+        #expect(try world.desk.list().map { [$0.name, "\($0.photos)", $0.origin] } == [["Sam", "12", "photos"], ["Jordan", "10", "pool"]])
+        #expect(try world.photos(of: "Jordan") == [2: 10])
+        #expect(#expect(throws: PoolError.self) { _ = try world.desk.rename("Jordan", to: "sam") }?.message.contains("--into Sam") == true)
         #expect(#expect(throws: PoolError.self) { _ = try world.desk.rename("Nobody", to: "X") }?.code == "query.unknown_person")
 
         // Someone only Photos names is met by the record on the way, under Photos' own id, and keeps every photo.
-        _ = try world.desk.rename("Naz", to: "Nazlı")
-        #expect(try world.desk.list().map { [$0.name, "\($0.photos)", $0.origin] } == [["Nazlı", "12", "both"], ["Deniz", "10", "pool"]])
-        #expect(try world.desk.groups().first { $0.id == (try world.group(of: 1)) }.map { [$0.person ?? "", $0.personID ?? ""] } == ["Nazlı", "p2"])
-        #expect(try world.desk.undo().message == "Took back: renaming Naz to Nazlı.")
-        #expect(try world.desk.list().map { [$0.name, $0.origin] } == [["Naz", "photos"], ["Deniz", "pool"]])
-        #expect(world.people.load().people.map(\.name) == ["Deniz"])
+        _ = try world.desk.rename("Sam", to: "Samí")
+        #expect(try world.desk.list().map { [$0.name, "\($0.photos)", $0.origin] } == [["Samí", "12", "both"], ["Jordan", "10", "pool"]])
+        #expect(try world.desk.groups().first { $0.id == (try world.group(of: 1)) }.map { [$0.person ?? "", $0.personID ?? ""] } == ["Samí", "p2"])
+        #expect(try world.desk.undo().message == "Took back: renaming Sam to Samí.")
+        #expect(try world.desk.list().map { [$0.name, $0.origin] } == [["Sam", "photos"], ["Jordan", "pool"]])
+        #expect(world.people.load().people.map(\.name) == ["Jordan"])
     }
 
     @Test func someonePhotosNamesCanBeMergedIntoAnotherPersonAndBack() throws {
         let (world, _) = try world()
-        let named = (0..<9).map { NamedFace(person: "AAAA-1111", name: "Naz", isOwner: false, photo: "photo-1-\($0)", x: 0.5, y: 0.5) }
+        let named = (0..<9).map { NamedFace(person: "AAAA-1111", name: "Sam", isOwner: false, photo: "photo-1-\($0)", x: 0.5, y: 0.5) }
         try world.store.syncNamedFaces(named, source: "a")
-        try world.store.syncAlbums([PhotoAlbum(id: "AAAA-1111", title: "Naz", kind: .person, photoIDs: (0..<9).map { "photo-1-\($0)" })], source: "a")
-        _ = try world.desk.name(try world.group(of: 2), as: "Deniz")
+        try world.store.syncAlbums([PhotoAlbum(id: "AAAA-1111", title: "Sam", kind: .person, photoIDs: (0..<9).map { "photo-1-\($0)" })], source: "a")
+        _ = try world.desk.name(try world.group(of: 2), as: "Jordan")
 
-        _ = try world.desk.merge(["Naz"], into: "Deniz")
-        #expect(try world.desk.list().map { [$0.name, "\($0.photos)", $0.origin] } == [["Deniz", "22", "both"]])
-        #expect(try world.desk.undo().message == "Took back: merging Naz into Deniz.")
-        // Naz is again someone only Photos names: the record keeps no trace of the merge.
-        #expect(try world.desk.list().map { [$0.name, "\($0.photos)", $0.origin] } == [["Naz", "12", "photos"], ["Deniz", "10", "pool"]])
-        #expect(world.people.load().people.map(\.name) == ["Deniz"])
+        _ = try world.desk.merge(["Sam"], into: "Jordan")
+        #expect(try world.desk.list().map { [$0.name, "\($0.photos)", $0.origin] } == [["Jordan", "22", "both"]])
+        #expect(try world.desk.undo().message == "Took back: merging Sam into Jordan.")
+        // Sam is again someone only Photos names: the record keeps no trace of the merge.
+        #expect(try world.desk.list().map { [$0.name, "\($0.photos)", $0.origin] } == [["Sam", "12", "photos"], ["Jordan", "10", "pool"]])
+        #expect(world.people.load().people.map(\.name) == ["Jordan"])
     }
 
     @Test func twoPeoplePhotosCallsTheSameAreToldApartByTheirOwnIDs() throws {
@@ -566,15 +566,15 @@ import Testing
 
     @Test func ignoringAGroupBeatsTheNamePhotosSuggestsForIt() throws {
         let (world, _) = try world()
-        let named = (0..<9).map { NamedFace(person: "AAAA-1111", name: "Naz", isOwner: false, photo: "photo-1-\($0)", x: 0.5, y: 0.5) }
+        let named = (0..<9).map { NamedFace(person: "AAAA-1111", name: "Sam", isOwner: false, photo: "photo-1-\($0)", x: 0.5, y: 0.5) }
         try world.store.syncNamedFaces(named, source: "a")
         let group = try world.group(of: 1)
-        #expect(try world.desk.groups().first { $0.id == group }?.person == "Naz")
+        #expect(try world.desk.groups().first { $0.id == group }?.person == "Sam")
         _ = try world.desk.ignore(group)
         #expect(try world.desk.groups().first { $0.id == group }.map { [$0.person ?? "", "\($0.ignored)"] } == ["", "true"])
-        #expect(try world.desk.list().first { $0.name == "Naz" }?.photos == 0)
+        #expect(try world.desk.list().first { $0.name == "Sam" }?.photos == 0)
         _ = try world.desk.unignore(group)
-        #expect(try world.desk.groups().first { $0.id == group }?.person == "Naz")
+        #expect(try world.desk.groups().first { $0.id == group }?.person == "Sam")
 
         // A name taken off someone in Photos goes with the next sync, faces included.
         try world.store.syncNamedFaces([], source: "a")
@@ -622,7 +622,7 @@ import Testing
     @Test func aPhotoPhotosListsWithoutAFaceOfOursCanStillBeTakenFromAPerson() throws {
         let (world, _) = try world()
         _ = try world.store.sync(try world.store.allRecords() + [record("photo-5-0")], source: "a")
-        try world.store.syncAlbums([PhotoAlbum(id: "BBBB-2222", title: "Max", kind: .me, photoIDs: ["photo-2-0", "photo-5-0"])], source: "a")
+        try world.store.syncAlbums([PhotoAlbum(id: "BBBB-2222", title: "Robin", kind: .me, photoIDs: ["photo-2-0", "photo-5-0"])], source: "a")
         #expect(try world.current().person(matching: "me")?.photoRows.count == 2)
         _ = try world.desk.removePhoto("photo-5-0", from: "me")
         #expect(try world.current().person(matching: "me")?.photoRows.count == 1)

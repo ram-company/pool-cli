@@ -82,12 +82,12 @@ public struct Understanding: Sendable {
         }
     }
 
-    /// `pool search` as typed, without `--understand` and `--apply-understood`, with `flags` added and `text` in
-    /// place of the one search text: the command that searches exactly what was applied.
-    public static func command(typed: [String], text: String, adding flags: [String], searching searched: String?) -> [String] {
-        var words = typed.filter { $0 != "--understand" && $0 != "--apply-understood" }
-        // The text is the last word that equals it: an option's value comes right after its name, before the text.
-        if let index = words.lastIndex(of: text) { words.remove(at: index) }
+    /// `pool search` as typed, without `--understand` and `--apply-understood`, with `flags` added and `searched` in
+    /// place of the one search text, the word at `textAt`: the command that searches exactly what was applied.
+    public static func command(typed: [String], textAt: Int?, adding flags: [String], searching searched: String?) -> [String] {
+        var words = typed
+        if let textAt, words.indices.contains(textAt) { words.remove(at: textAt) }
+        words.removeAll { $0 == "--understand" || $0 == "--apply-understood" }
         let terminator = words.firstIndex(of: "--")
         let options = (terminator.map { Array(words[..<$0]) } ?? words) + flags
         let rest = terminator.map { Array(words[($0 + 1)...]) } ?? []

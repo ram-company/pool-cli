@@ -1,5 +1,4 @@
 import ArgumentParser
-import Darwin
 import Foundation
 @_spi(PoolCLI) import PoolCLICore
 @_spi(PoolCLI) import PoolIndexSQLite
@@ -18,7 +17,9 @@ struct UninstallCommand: AsyncParsableCommand, NeedsAgreement {
 
     func run() async throws {
         let format = output.resolved
-        try await runCommand(format: format) { [yes] () throws(PoolError) in
+        // The cancelled error's hint is shared by every command, so what is left is a read-only `next`.
+        let left = [Next("pool uninstall", why: "Lists what is left; removing it is the person's decision.")]
+        try await runCommand(format: format, nextWhenCancelled: left) { [yes] () throws(PoolError) in
             let uninstall = Uninstall(locations: Self.locations, host: Self.host)
             let report = yes
                 ? await uninstall.run { pid in Progress.line("Waiting for the indexer (pid \(pid)) to finish its pass") }
@@ -37,12 +38,7 @@ struct UninstallCommand: AsyncParsableCommand, NeedsAgreement {
                     applied: report.applied, cancelled: report.cancelled, items: report.items, totalCount: report.totalCount,
                     totals: report.totals, program: report.program, message: Self.sentence(report))))
             }
-            if report.cancelled {
-                // The cancelled error's hint is shared by every command, so what is left is a read-only `next`.
-                let left = [Next("pool uninstall", why: "Lists what is left; removing it is the person's decision.")]
-                if format == .table { printFailure(.cancelled, next: left) } else { print(Output.envelope(.cancelled, next: left)) }
-                Darwin.exit(PoolError.cancelled.exitCode)
-            }
+            // A cancelled run ends as runCommand ends any: its document, and the signal's own exit code.
             if let failure { throw failure }
         }
     }
@@ -51,7 +47,7 @@ struct UninstallCommand: AsyncParsableCommand, NeedsAgreement {
         let index = PhotoStore.location, settings = PoolSettings.location
         return Uninstall.Locations(
             data: PoolData.directory, index: index.url, indexOverride: index.variable, settings: settings.url, settingsOverride: settings.variable,
-            logs: ServiceCommand.log.deletingLastPathComponent(), logFiles: [ServiceCommand.log.lastPathComponent], serviceLabel: ServiceCommand.label, servicePlist: ServiceCommand.plist,
+            logs: ServiceCommand.log.deletingLastPathComponent(), logFiles: [ServiceCommand.log, LogFile.previous(ServiceCommand.log)].map(\.lastPathComponent), serviceLabel: ServiceCommand.label, servicePlist: ServiceCommand.plist,
             temporary: FileManager.default.temporaryDirectory, bundleIdentifier: Bundle.main.bundleIdentifier,
         )
     }
@@ -72,7 +68,7 @@ struct UninstallCommand: AsyncParsableCommand, NeedsAgreement {
         let size = ByteCountFormatter.string(fromByteCount: report.totals.bytes, countStyle: .file)
         var parts = [String]()
         if report.cancelled {
-            parts.append("Stopped by Ctrl-C after removing \(report.totals.removed) items; the rest is untouched.")
+            parts.append("Stopped after removing \(report.totals.removed) items; the rest is untouched.")
         } else if report.applied {
             parts.append(report.totals.removed == 0 ? "Nothing of pool was left to remove." : "Removed \(report.totals.removed) items (\(size)).")
         } else if report.totals.wouldRemove == 0 {

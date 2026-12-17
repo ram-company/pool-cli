@@ -2,6 +2,25 @@
 
 Each release of `pool` has a section here, newest first. A release's notes on GitHub are its section, the lines under `## <version>`.
 
+## 0.2.16
+
+- A `pool index --watch` or background service that ran for more than a day no longer loses the usage counts waiting with it: a run's length is sent as a day at most, which is the most the collector takes, and events kept by an earlier version are bounded the same way.
+- `pool config show` lists `telemetry.enabled` with the other settings.
+- `pool config set telemetry.enabled false` forgets the install id and what was waiting to be sent, as `pool telemetry disable` does. The settings file is now written the way the keys file is: readable only by you from the moment it is created.
+- `pool label` takes the filters, `--limit`, `--offset`, `--sort` and `--distinct`, and no longer offers the search-only options (`--min-score`, `--not`, `--hybrid`, `--no-hybrid`, `--partial`), which it ignored. It stops with the decider's error when the decider failed every photo it was asked about the same way, also when some photos of the page could not be loaded.
+- `pool service uninstall` fails, with the reason, when the service could not be stopped or its file could not be removed. Before, it said it had removed the service either way.
+- `pool uninstall --yes` stopped by SIGTERM or SIGHUP exits with that signal's code (143 or 129), as every other command does, instead of 130, and no longer says Ctrl-C stopped it.
+- `pool doctor` with a settings file it cannot read reports that once, with `pool config path` as the fix. Before, it suggested `pool config unset search.model`, which fails on the same file, and reported the error a second time under `index`.
+- `pool search --understand` with an option whose value is the search text, as in `pool search --understand paris --place paris`, keeps that option's value in the command it suggests. Before, it removed the value instead of the search text.
+- `pool uninstall` removes a save of the keys, telemetry or change-log file that was stopped before it wrote anything, and the empty folder a face model program's session makes, instead of keeping the data folder for them.
+- The background service's log starts again past 10 MB and keeps the one before as `index.log.1`, which `pool uninstall` removes too.
+- A sheet stopped with Ctrl-C ends as cancelled and writes no file. Before, it wrote a sheet of grey cells and exited 0.
+- `pool people review` reads everyone once per card instead of four or five times, so the next card comes sooner on a large library.
+- An areas file with a polygon that has holes, or with a `radius` that is not a positive number, is refused. Before, photos inside a hole counted as inside the area, and a negative radius was used as given.
+- `pool index --people --face-model feature-print` is refused. That model is only the benchmark's baseline: its vectors were never grouped.
+- A value outside its choices for `--sort`, `--orientation`, `pool bench --images` and `--units`, or `pool people score --truth`, is refused as the line is read, with the values listed, like every other option that takes one of a few words.
+- `POOLKIT-TERMS.md` describes PoolKit as `pool` is built with it now, from its source, instead of the prebuilt libraries earlier versions downloaded.
+
 ## 0.2.15
 
 - `pool search` takes less time on a large index: with PoolKit 0.6.2 it reads the index row by row and looks up a photo's id only once the photo is among the best matches. The results are the same.

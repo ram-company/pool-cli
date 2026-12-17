@@ -505,7 +505,7 @@ public enum PoolError: Error, Sendable, Hashable {
         case .people(.nothingToUndo): "`pool people groups` lists the groups and who they are now."
         case .storage: "`pool doctor` checks the index; run the command again, and when it keeps failing, report the message."
         case .io: "The message names the file or folder: check that it exists and that this user may read and write it, then run the command again."
-        case .config: "`pool config show` lists every setting in effect and the file it comes from; the message says which key or value is wrong."
+        case .config: "The message says which key or value is wrong. `pool config path` prints where the settings file is, for one that cannot be read: fix it by hand, or move it away for the defaults."
         case .cancelled: "Run the command again to finish; what it saved before the stop is kept."
         default: nil
         }
@@ -522,6 +522,8 @@ public enum PoolError: Error, Sendable, Hashable {
             [Next("pool status", why: "Shows how far indexing has got.")]
         case .indexerRunning:
             [Next("pool status", why: "Shows the running indexer's progress.")]
+        case .config:
+            [Next("pool config path", why: "Prints where the settings file is: fix it by hand, or move it away for the defaults.")]
         case .places:
             [Next("pool places install", why: "Downloads place names and outlines once; then run the command again.")]
         case .model(.notInstalled(let id)):

@@ -36,7 +36,7 @@ struct DescribersCommand: AsyncParsableCommand {
 /// The decider named, or the config's, or Clef-flash on this Mac. A remote one needs the person's agreement.
 func decisionClient(_ id: String?, acceptUpload: Bool) throws(PoolError) -> DecisionClient {
     let config = try PoolSettings.load()
-    let decider = try Deciders.named(id ?? config.verify?.decider ?? "clef-local", config: config)
+    let decider = try Deciders.named(id ?? config.verify?.decider ?? Deciders.defaultID, config: config)
     let client = try DecisionClient(decider: decider, config: config)
     if client.provider.isRemote, !acceptUpload { throw .model(.uploadNotAccepted(decider.id, host: client.provider.baseURL.host())) }
     return client
@@ -129,24 +129,7 @@ struct ConfigCommand: AsyncParsableCommand, NeedsNoPrivacyGrant {
         func run() async throws {
             let format = output.resolved
             try await runCommand(format: format) { [page] () throws(PoolError) in
-                let config = try PoolSettings.load()
-                struct Row: Encodable { let key: String; let value: String; let origin: String }
-                func row(_ key: String, default fallback: String) throws(PoolError) -> Row {
-                    let set = try config.value(for: key)
-                    return Row(key: key, value: set ?? fallback, origin: set == nil ? "default" : "config")
-                }
-                var all = [
-                    try row("search.model", default: SearchModel.siglip2.id), try row("search.encoders", default: "3"),
-                    try row("describe.describer", default: Describer.apple.id), try row("verify.decider", default: "clef-local"),
-                    try row("service.power", default: "pause-on-low-power"),
-                ]
-                for entry in config.providers ?? [] {
-                    for field in ["kind", "baseURL", "auth", "accountID"] {
-                        if let value = try config.value(for: "providers.\(entry.id).\(field)") {
-                            all.append(Row(key: "providers.\(entry.id).\(field)", value: value, origin: "config"))
-                        }
-                    }
-                }
+                let all = try PoolSettings.load().shown()
                 let (rows, more) = try page.page(of: all, "settings")
                 struct File: Encodable { let path: String }
                 printList("pool.config/1", rows, totalCount: all.count, extra: File(path: PoolSettings.url.path), more: more, format: format, id: \.key) {
@@ -187,9 +170,7 @@ struct ConfigCommand: AsyncParsableCommand, NeedsNoPrivacyGrant {
         func run() async throws {
             let format = output.resolved
             try await runCommand(format: format) { [key, value] () throws(PoolError) in
-                var config = try PoolSettings.load()
-                try config.set(key, to: value)
-                try config.save()
+                try PoolSettings.change(key, to: value)
                 // The service resolved its model when it started, as `pool models use` knows.
                 if key == "search.model" { ServiceCommand.restartIfLoaded() }
                 printDone("\(key) = \(value)", format: format)
@@ -206,9 +187,7 @@ struct ConfigCommand: AsyncParsableCommand, NeedsNoPrivacyGrant {
         func run() async throws {
             let format = output.resolved
             try await runCommand(format: format) { [key] () throws(PoolError) in
-                var config = try PoolSettings.load()
-                try config.set(key, to: nil)
-                try config.save()
+                try PoolSettings.change(key, to: nil)
                 if key == "search.model" { ServiceCommand.restartIfLoaded() }
                 printDone("\(key) is back to its default.", format: format)
             }
@@ -263,7 +242,7 @@ struct DecidersCommand: AsyncParsableCommand {
             try list.check("pool deciders")
             let config = try PoolSettings.load()
             struct Row: Encodable { let id: String; let provider: String; let model: String; let uploadsPhotos: Bool; let active: Bool }
-            let chosen = config.verify?.decider ?? "clef-local"
+            let chosen = config.verify?.decider ?? Deciders.defaultID
             let all = try Deciders.all(config: config).map { decider throws(PoolError) in
                 Row(id: decider.id, provider: decider.provider, model: decider.model,
                     uploadsPhotos: try Provider.named(decider.provider, config: config).isRemote, active: decider.id == chosen)

@@ -500,6 +500,11 @@ struct ListingOptions: ParsableArguments {
         guard ranking.isEmpty else {
             throw .query(.invalidArgument("`\(command)` lists; --not, --distinct, --hybrid, --no-hybrid, --min-score, --sort and --partial belong to `pool search`."))
         }
+        return try Self.query(photos, region, page)
+    }
+
+    /// The photos the filters and the region leave, a page at a time.
+    static func query(_ photos: PhotoFilters, _ region: RegionOptions, _ page: PageOptions) throws(PoolError) -> PhotoQuery {
         try Paging.check(limit: page.limit, offset: page.offset)
         var query = PhotoQuery()
         try photos.apply(to: &query)
@@ -543,7 +548,7 @@ enum Distance {
 /// A failure `stopsCleanly` names is printed like any other but exits 0, which the service's launch agent does not restart.
 /// `endSignals` false leaves SIGTERM and SIGHUP to a command that restores something of its own first.
 func runCommand(
-    format: Format, endSignals: Bool = true, stopsCleanly: @Sendable (PoolError) -> Bool = { _ in false },
+    format: Format, endSignals: Bool = true, stopsCleanly: @Sendable (PoolError) -> Bool = { _ in false }, nextWhenCancelled: [Next] = [],
     _ work: @escaping @Sendable () async throws(PoolError) -> Void,
 ) async throws {
     let task = Task { () async -> PoolError? in
@@ -586,6 +591,7 @@ func runCommand(
     case .indexing: [Next(Argv.rerun(setting: "--partial", to: nil), why: "Searches what is indexed now.")]
     case .model(.notIndexed): [Next(Argv.rerun(dropping: "--model"), why: "The same search with the active model, which is indexed.")]
     case .query(.invalidArgument): [Usage.read(Argv.typed).help]
+    case .cancelled: nextWhenCancelled
     default: []
     }
     // With `ids` stdout is ids or nothing: a command substitution must never capture an error document.

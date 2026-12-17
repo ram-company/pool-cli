@@ -82,6 +82,32 @@ import Testing
         #expect(try Provider.named("gemini", config: config).keyAccount == "gemini@proxy.example.com")
     }
 
+    @Test func showListsEverySettingGetKnowsWithItsDefault() throws {
+        var settings = PoolSettings()
+        try settings.set("search.encoders", to: "2")
+        try settings.set("providers.cloudflare.accountID", to: "abc")
+        let shown = try settings.shown()
+        #expect(shown.prefix(6).map(\.key) == ["search.model", "search.encoders", "describe.describer", "verify.decider", "telemetry.enabled", "service.power"])
+        #expect(shown.first { $0.key == "telemetry.enabled" } == .init(key: "telemetry.enabled", value: "true", origin: "default"))
+        #expect(shown.first { $0.key == "search.encoders" } == .init(key: "search.encoders", value: "2", origin: "config"))
+        #expect(shown.last == .init(key: "providers.cloudflare.accountID", value: "abc", origin: "config"))
+    }
+
+    @Test func turningUsageCountsOffInTheSettingsForgetsWhatWasKeptForThem() throws {
+        let folder = temporaryURL("settings")
+        let url = folder.appending(path: "config.json")
+        let telemetry = Telemetry(file: folder.appending(path: Telemetry.fileName), send: { _ in nil })
+        try telemetry.record(.init(command: "search", options: [], outcome: "ok", exitCode: 0, milliseconds: 1, interactive: false, version: "1")) { }
+        try PoolSettings.change("search.encoders", to: "2", at: url, telemetry: telemetry)
+        #expect(FileManager.default.fileExists(atPath: telemetry.file.path))
+        try PoolSettings.change("telemetry.enabled", to: "false", at: url, telemetry: telemetry)
+        #expect(!FileManager.default.fileExists(atPath: telemetry.file.path))
+        #expect(try PoolSettings.load(from: url)?.search?.encoders == 2)
+        // Written as the keys file is: only its owner reads it, and nothing is left beside it.
+        #expect((try FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? NSNumber)?.intValue == 0o600)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path) == ["config.json"])
+    }
+
     @Test func aBlankFileIsTheDefaultsAndABrokenOneIsAnErrorThatLeavesItAlone() throws {
         let url = temporaryURL("config")
         try Data(" \n\t".utf8).write(to: url)

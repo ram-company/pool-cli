@@ -118,9 +118,7 @@ struct TelemetryCommand: AsyncParsableCommand, NeedsNoPrivacyGrant {
         func run() async throws {
             let format = output.resolved
             try await runCommand(format: format) { () throws(PoolError) in
-                var settings = try PoolSettings.load()
-                try settings.set("telemetry.enabled", to: nil)
-                try settings.save()
+                try PoolSettings.change("telemetry.enabled", to: nil)
                 // The setting is one of several switches: say what holds now, not what was just written.
                 let message = RunRecord.off.map { "The setting is on, but telemetry stays off: \($0.sentence)." }
                     ?? "Telemetry is on. `pool telemetry` shows what is sent."
@@ -136,10 +134,7 @@ struct TelemetryCommand: AsyncParsableCommand, NeedsNoPrivacyGrant {
         func run() async throws {
             let format = output.resolved
             try await runCommand(format: format) { () throws(PoolError) in
-                var settings = try PoolSettings.load()
-                try settings.set("telemetry.enabled", to: "false")
-                try settings.save()
-                try Telemetry().erase()
+                try PoolSettings.change("telemetry.enabled", to: "false")
                 printDone("Telemetry is off. The install id and anything waiting to be sent were removed.", format: format)
             }
         }

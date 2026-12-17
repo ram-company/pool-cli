@@ -36,7 +36,7 @@ One event per command, when the command ends:
 | `options` | `["--limit", "--person"]` | The options used, by name. Never a value |
 | `outcome` | `ok`, `access.denied` | `ok`, or the stable code of the error |
 | `exitCode` | `0` | The exit code |
-| `milliseconds` | `41` | How long the command ran |
+| `milliseconds` | `41` | How long the command ran, at most a day (86,400,000) |
 | `interactive` | `false` | Whether the output went to a terminal |
 | `version` | `1.0.0` | pool's version |
 | `system` | `27.2` | The macOS version |
