@@ -2,6 +2,10 @@
 
 Each release of `pool` has a section here, newest first. A release's notes on GitHub are its section, the lines under `## <version>`.
 
+## 0.2.17
+
+- `pool` is built with PoolKit 0.7.0 and its platform package for it. PoolKit 0.7.0 keeps the parts only `pool` uses out of its public API. Nothing changes in what `pool` does, and the index's format on disk is the same.
+
 ## 0.2.16
 
 - `pool` is built with PoolKit 0.6.5, with the fixes its release notes list. The index's format on disk is unchanged.

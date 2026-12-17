@@ -1,6 +1,7 @@
 import Foundation
 @_spi(PoolCLI) import PoolFaces
 @_spi(PoolCLI) import PoolFaceGrouping
+@_spi(PoolCLI) import PoolPhotoLibrary
 
 /// What a host hands the core: the platform extras it has, which the core never names, and the
 /// PoolKit config it starts from.
