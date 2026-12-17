@@ -11,7 +11,7 @@
 @_exported @_spi(PoolCLI) public import PoolModelsCoreML
 @_exported @_spi(PoolCLI) public import PoolModelsSigLIP
 @_exported @_spi(PoolCLI) public import PoolPeopleFile
-@_exported public import PoolPhotoLibrary
+@_exported @_spi(PoolCLI) public import PoolPhotoLibrary
 @_exported public import PoolPhotoLibraryInternals
 @_exported @_spi(PoolCLI) public import PoolPlacesGeoNames
 @_exported @_spi(PoolCLI) public import PoolTextVision

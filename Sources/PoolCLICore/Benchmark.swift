@@ -8,6 +8,7 @@ internal import SearchEngineKit
 @_spi(PoolCLI) import PoolIndex
 @_spi(PoolCLI) import PoolSources
 @_spi(PoolCLI) import PoolKit
+@_spi(PoolCLI) import PoolPhotoLibrary
 
 /// Thumbnail loading and the image encoder on each compute-unit setting, alone and two at once.
 public enum Benchmark: Sendable {
@@ -267,7 +268,7 @@ public enum Benchmark: Sendable {
     }
 
     /// One way of fetching photos that are only in iCloud, measured.
-    public struct ICloudRow: Sendable, Codable {
+    @_spi(PoolCLI) public struct ICloudRow: Sendable, Codable {
         public var strategy: PhotoLibrarySource.FetchStrategy
         public var shortSide: Int
         public var atOnce: Int
@@ -291,7 +292,7 @@ public enum Benchmark: Sendable {
         public var keptOnThisMac: Int
     }
 
-    public struct ICloudPlan: Sendable {
+    @_spi(PoolCLI) public struct ICloudPlan: Sendable {
         public var strategy: PhotoLibrarySource.FetchStrategy
         public var shortSide: Int
         public var atOnce: Int
