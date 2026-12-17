@@ -117,6 +117,22 @@ import Testing
         #expect((try? FileManager.default.contentsOfDirectory(atPath: out.path))?.isEmpty != false)
     }
 
+    @Test func aSheetCutShortByAStopIsCancelledAndNotWritten() async throws {
+        let (store, ids) = try await indexed(removing: [])
+        let sheet = out.appending(path: "sheet.jpg")
+        let failure = await Task { () async -> PoolError? in
+            withUnsafeCurrentTask { $0?.cancel() }
+            do throws(PoolError) {
+                try await Images.contactSheet(ids: Array(ids.values), store: store, to: sheet)
+                return nil
+            } catch {
+                return error
+            }
+        }.value
+        #expect(failure == .cancelled)
+        #expect(!FileManager.default.fileExists(atPath: sheet.path))
+    }
+
     @Test func anExportThatWroteNothingIsAnErrorThatSaysWhy() async throws {
         let (store, ids) = try await indexed(removing: ["a", "b", "c"])
         let error = await #expect(throws: PoolError.self) {

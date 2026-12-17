@@ -60,10 +60,12 @@ public struct ChangeLog: Sendable {
     /// Whether the entry is the log, or a rewrite of it a crash left unfinished, by its own first
     /// line and not by its name alone: `pool uninstall` removes only these.
     static func owns(_ name: String, _ file: URL) -> Bool {
-        guard name == fileName || (name.hasPrefix(fileName + ".") && name.hasSuffix(partialSuffix)) else { return false }
-        guard let handle = try? FileHandle(forReadingFrom: file) else { return false }
-        defer { try? handle.close() }
-        return (try? handle.read(upToCount: formatLine.count)) == formatLine
+        let isOwn = { (file: URL) in
+            guard let handle = try? FileHandle(forReadingFrom: file) else { return false }
+            defer { try? handle.close() }
+            return (try? handle.read(upToCount: formatLine.count)) == formatLine
+        }
+        return name == fileName ? isOwn(file) : PrivateFile.isUnfinishedSave(name, of: fileName, at: file, isOwn: isOwn)
     }
 
     /// The changes, oldest first by when each was first written. A line that cannot be read is

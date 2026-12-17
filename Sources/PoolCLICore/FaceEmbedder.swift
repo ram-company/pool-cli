@@ -154,8 +154,6 @@ extension FaceEmbedders {
         case Self.apple, Self.appleSourceID:
             guard let apple = appleEmbedder() else { throw .people(.noFaceModel) }
             return apple
-        case FeaturePrintEmbedder.sourceID:
-            return FeaturePrintEmbedder()
         case let id?:
             let model = try FaceModel.named(id)
             guard model.isInstalled else { throw .people(.faceModelNotInstalled(model.id)) }

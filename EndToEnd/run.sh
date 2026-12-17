@@ -5,8 +5,8 @@ pool="$1"
 work="$2"
 
 # Seconds per call, and per polling loop for kill and watch (each of those can overrun by one poll and its grace).
-# With each call's 10 s of grace these sum to 2,645 s; the retried removal's loop adds 120 s, the four loops'
-# overruns 100 s and the watcher's stop 20 s, 2,885 s in all, which must stay under the end-to-end step's timeout-minutes in
+# With each call's 10 s of grace these sum to 2,715 s; the retried removal's loop adds 120 s, the four loops'
+# overruns 100 s and the watcher's stop 20 s, 2,955 s in all, which must stay under the end-to-end step's timeout-minutes in
 # .github/workflows/ci.yml (50 min, 3,000 s), so the script names the hang.
 images_deadline=120
 version_deadline=30
@@ -106,6 +106,11 @@ check sources-add "d['success']" "pool sources add did not succeed"
 # Before the first pass the index is empty: doctor says so and offers the pass.
 run_pool "$doctor_deadline" doctor-empty doctor
 check doctor-empty "any(c['name'] == 'index' and c['status'] == 'warn' and c.get('next', {}).get('command') == 'pool index' for c in d['data']['items'])" "pool doctor did not call an empty index a warning with pool index as its fix"
+# A settings file that cannot be read is one failed check whose fix runs as printed: the model and the index are
+# read through that file, so they are not checked against it, and `pool config unset` would fail the same way.
+printf '{not json' > "$work/broken-config.json"
+POOL_CONFIG="$work/broken-config.json" run_pool "$doctor_deadline" doctor-broken-settings doctor
+check doctor-broken-settings "[(c['name'], c['status']) for c in d['data']['items'] if c['name'] in ('settings', 'model', 'index')] == [('settings', 'fail')] and next(c for c in d['data']['items'] if c['name'] == 'settings')['next']['command'] == 'pool config path' and d['data']['healthy'] is False" "pool doctor did not report an unreadable settings file once, with a fix that runs"
 # A number a pass cannot run with is refused as the line is read. With photos waiting, as here before the first pass,
 # `--remote-workers=-1` once ended the pass in a trap; a pass with nothing to embed never got that far.
 refused=0

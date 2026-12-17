@@ -66,9 +66,7 @@ extension SearchModel {
     }
 
     public func makeActive() throws(PoolError) {
-        var config = try PoolSettings.load()
-        try config.set("search.model", to: id)
-        try config.save()
+        try PoolSettings.change("search.model", to: id)
     }
 }
 
@@ -174,8 +172,16 @@ extension Indexer {
 }
 
 extension FaceModel {
+    /// An install's folder, and an empty one: every session of a connector makes its folder, whether or not it ever
+    /// puts anything there.
     static func owned(_ name: String, _ url: URL) -> OwnedEntry? {
-        ModelFolder.isMadeByInstall(url, mark: completeMark) ? .tree : nil
+        ModelFolder.isMadeByInstall(url, mark: completeMark) || isEmptyFolder(url) ? .tree : nil
+    }
+
+    private static func isEmptyFolder(_ url: URL) -> Bool {
+        var status = stat()
+        guard lstat(url.path, &status) == 0, status.st_mode & S_IFMT == S_IFDIR else { return false }
+        return (try? FileManager.default.contentsOfDirectory(atPath: url.path))?.isEmpty == true
     }
 }
 
@@ -591,22 +597,61 @@ public struct PoolSettings: Codable, Sendable, Equatable {
         .config("\(file.path) is not valid: the \(list) id \(Argv.quoted(Output.terminalSafe(id))) must be lowercase letters, digits, - or _, starting with a letter or digit, at most 64 long.")
     }
 
-    public func save() throws(PoolError) {
+    public func save(to url: URL = url) throws(PoolError) {
         do {
-            let url = Self.url
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-            try encoder.encode(self).write(to: url, options: .atomic)
-            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
         } catch {
-            throw .config("Could not write \(Self.url.path): \(error.localizedDescription)")
+            throw .io("Could not write \(url.path): \(error.localizedDescription)")
         }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        guard let data = try? encoder.encode(self) else { throw .io("The settings could not be encoded.") }
+        try PrivateFile.replace(url, with: data)
+    }
+
+    /// Sets one setting in the file at `url` and saves it, checked first. Turning usage counts off also forgets
+    /// the install id and what waited, as `pool telemetry disable` does.
+    @discardableResult
+    public static func change(_ key: String, to value: String?, at url: URL = url, telemetry: Telemetry = Telemetry()) throws(PoolError) -> PoolSettings {
+        var settings = try load(from: url) ?? PoolSettings()
+        try settings.set(key, to: value)
+        try settings.save(to: url)
+        if key == "telemetry.enabled", settings.telemetry?.enabled == false { try telemetry.erase() }
+        return settings
+    }
+
+    /// The plain settings, each with the value pool uses while the file leaves it out.
+    public static let defaults: [(key: String, value: String)] = [
+        ("search.model", SearchModel.siglip2.id), ("search.encoders", "3"), ("describe.describer", Describer.apple.id),
+        ("verify.decider", Deciders.defaultID), ("telemetry.enabled", "true"), ("service.power", Service.powerNames[0]),
+    ]
+
+    /// One line of `pool config show`.
+    public struct Shown: Sendable, Encodable, Equatable {
+        public let key: String
+        public let value: String
+        /// `default` or `config`.
+        public let origin: String
+    }
+
+    /// Every setting in effect and where it comes from: the plain ones, then what the file sets for each provider.
+    public func shown() throws(PoolError) -> [Shown] {
+        var all = [Shown]()
+        for (key, fallback) in Self.defaults {
+            let set = try value(for: key)
+            all.append(Shown(key: key, value: set ?? fallback, origin: set == nil ? "default" : "config"))
+        }
+        for entry in providers ?? [] {
+            for field in ["kind", "baseURL", "auth", "accountID"] {
+                let key = "providers.\(entry.id).\(field)"
+                if let value = try value(for: key) { all.append(Shown(key: key, value: value, origin: "config")) }
+            }
+        }
+        return all
     }
 
     /// Every setting `pool config get` and `set` know, with its current value.
-    public static let keys = [
-        "search.model", "search.encoders", "describe.describer", "verify.decider", "telemetry.enabled", "service.power",
+    public static let keys = defaults.map(\.key) + [
         "providers.<id>.baseURL", "providers.<id>.accountID", "providers.<id>.kind", "providers.<id>.auth",
     ]
 

@@ -410,14 +410,14 @@ import Testing
 
     @Test(arguments: [
         (PhotoQuery.albums(["Trips"]), PhotoQuery.albums(["Nowhere"]), "query.unknown_album"),
-        (PhotoQuery.people(["Max"]), PhotoQuery.people(["Nobody"]), "query.unknown_person"),
+        (PhotoQuery.people(["Robin"]), PhotoQuery.people(["Nobody"]), "query.unknown_person"),
         (PhotoQuery.categories(["twitter post"]), PhotoQuery.categories(["Not A Category"]), "query.unknown_category"),
     ])
     func aNameTheIndexHasPassesAndATypoIsAnUnknownName(known: PhotoQuery, typo: PhotoQuery, code: String) throws {
         _ = try store.sync([record("1")], source: "a")
         try store.syncAlbums([
             PhotoAlbum(id: "t", title: "Trips", kind: .album, photoIDs: ["1"]),
-            PhotoAlbum(id: "m", title: "Max", kind: .person, photoIDs: ["1"]),
+            PhotoAlbum(id: "m", title: "Robin", kind: .person, photoIDs: ["1"]),
         ], source: "a")
         let label = PhotoStore.CategoryLabel(category: "twitter_post", inPool: true, confidence: 0.9, margin: 0.5, zeroShotCategory: nil)
         try store.saveCategories([(try #require(try store.rowIDs()["1"]), label)], version: "v1")

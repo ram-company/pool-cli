@@ -295,7 +295,10 @@ struct IndexCommand: AsyncParsableCommand, Writes {
                     }
                 }
                 // A file gets output in blocks: without this the service's log trails its passes by hours.
-                if watch { fflush(nil) }
+                if watch {
+                    fflush(nil)
+                    LogFile.rotate(ServiceCommand.log)
+                }
                 // The store stays open, so SQLite never empties the log; a paused pass leaves that disk work.
                 if watch, summary.paused == nil { store.reclaimLog() }
             } while try await passes.another()

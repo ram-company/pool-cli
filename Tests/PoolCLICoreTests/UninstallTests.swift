@@ -316,6 +316,25 @@ import Testing
         #expect(report.items.first { $0.name == mac.locations.data.path }?.kept == 1)
     }
 
+    /// A save killed before it wrote anything is an empty file under the name only pool gives one.
+    @Test func aSaveKilledBeforeItWroteGoesAndALookAlikeStays() async throws {
+        let mac = try Mac()
+        defer { mac.remove() }
+        let data = mac.locations.data
+        let killed = [Keys.fileName, Telemetry.fileName, ChangeLog.fileName].map { data.appending(path: "\($0).\(UUID().uuidString).partial") }
+            + [mac.locations.settings.deletingLastPathComponent().appending(path: "config.json.\(UUID().uuidString).partial")]
+        for file in killed { #expect(FileManager.default.createFile(atPath: file.path, contents: Data())) }
+        let lookAlike = data.appending(path: "\(Keys.fileName).draft.partial")
+        let theirs = data.appending(path: "\(Telemetry.fileName).\(UUID().uuidString).partial")
+        #expect(FileManager.default.createFile(atPath: lookAlike.path, contents: Data()))
+        #expect(FileManager.default.createFile(atPath: theirs.path, contents: Data("theirs".utf8)))
+        let report = await mac.uninstall().run()
+        for file in killed { #expect(!mac.exists(file), "\(file.lastPathComponent)") }
+        #expect(!mac.exists(mac.locations.settings.deletingLastPathComponent()))
+        #expect(mac.exists(lookAlike) && mac.exists(theirs))
+        #expect(report.items.first { $0.name == data.path }?.kept == 2)
+    }
+
     @Test func aChangeLogGoesOnlyWhenItIsPools() async throws {
         let theirs = try Mac()
         defer { theirs.remove() }
@@ -354,6 +373,16 @@ import Testing
         #expect(report.items.first { $0.name == data.appending(path: "Models").path }?.kept == 1)
         #expect(report.items.first { $0.name == data.appending(path: "Places").path }?.kept == 1)
         #expect(report.items.first { $0.name == data.appending(path: "FaceModels").path }?.state == .removed)
+    }
+
+    @Test func aConnectorsEmptyFolderGoesWithTheRest() async throws {
+        let mac = try Mac()
+        defer { mac.remove() }
+        try FileManager.default.createDirectory(at: mac.locations.data.appending(path: "FaceModels/madeup"), withIntermediateDirectories: true)
+        try mac.write("FaceModels/theirs/weights.bin", 2, in: mac.locations.data)
+        let report = await mac.uninstall().run()
+        #expect(!mac.exists(mac.locations.data.appending(path: "FaceModels/madeup")))
+        #expect(report.items.first { $0.name == mac.locations.data.appending(path: "FaceModels").path }?.kept == 1)
     }
 
     @Test func aLinkPointingElsewhereIsKept() async throws {

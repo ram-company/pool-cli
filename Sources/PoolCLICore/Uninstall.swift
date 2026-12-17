@@ -379,6 +379,14 @@ public struct Uninstall: Sendable {
         return act(item, locations.settings, acting: acting)
     }
 
+    /// Saves of the settings file a crash left unfinished beside it.
+    private func settingsSaves(acting: Bool) -> [Item] {
+        let folder = locations.settings.deletingLastPathComponent(), name = locations.settings.lastPathComponent
+        return ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).sorted().map { folder.appending(path: $0) }
+            .filter { PrivateFile.isUnfinishedSave($0.lastPathComponent, of: name, at: $0, isOwn: PoolSettings.isPoolSettings(at:)) }
+            .map { act(file(.settings, $0, acting: false), $0, acting: acting) }
+    }
+
     // MARK: - Listing
 
     /// What removal would take, changing nothing.
@@ -392,6 +400,7 @@ public struct Uninstall: Sendable {
         items += entries(.data, in: locations.data, owned: locations.dataEntries, skipping: indexNamesInData, acting: false)
         items.append(verdict(.data, locations.data, owned: locations.dataEntries, skipping: indexNamesInData, acting: false))
         items.append(settingsItem(acting: false))
+        items += settingsSaves(acting: false)
         items += folder(.logs, locations.logs, owned: logEntries, acting: false)
         items += entries(.temporary, in: locations.temporary, owned: Self.temporaryEntry, acting: false)
         items.append(privacyItem(state: .wouldRemove))
@@ -442,6 +451,7 @@ public struct Uninstall: Sendable {
         }
 
         items.append(settingsItem(acting: true))
+        items += settingsSaves(acting: true)
         let settingsFolder = locations.settings.deletingLastPathComponent()
         if settingsFolder.lastPathComponent == "pool", isDirectory(settingsFolder),
            (try? FileManager.default.contentsOfDirectory(atPath: settingsFolder.path))?.allSatisfy({ isFinderFile(settingsFolder.appending(path: $0)) }) == true {

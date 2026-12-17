@@ -13,6 +13,17 @@ enum PrivateFile {
         acl_free(UnsafeMutableRawPointer(none))
     }
 
+    /// Whether `name` is a save of `fileName` that a crash left unfinished: the name `replace` gives one, a UUID between
+    /// the file's name and `.partial`, on a regular file that `isOwn` recognises, or that is empty, as one killed before
+    /// it wrote anything is. An empty file holds nothing to lose; any other content must say it is pool's.
+    static func isUnfinishedSave(_ name: String, of fileName: String, at file: URL, isOwn: (URL) -> Bool) -> Bool {
+        guard name.hasPrefix(fileName + "."), name.hasSuffix(partialSuffix),
+              UUID(uuidString: String(name.dropFirst(fileName.count + 1).dropLast(partialSuffix.count))) != nil else { return false }
+        var status = stat()
+        guard lstat(file.path, &status) == 0, status.st_mode & S_IFMT == S_IFREG else { return false }
+        return status.st_size == 0 || isOwn(file)
+    }
+
     /// Writes `data` under a name nothing else has, private before it holds anything, then moves it into place whole.
     static func replace(_ file: URL, with data: Data) throws(PoolError) {
         let partial = "\(file.path).\(UUID().uuidString)\(partialSuffix)"

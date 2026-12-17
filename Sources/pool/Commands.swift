@@ -56,8 +56,9 @@ struct SearchCommand: AsyncParsableCommand, NeedsNoPrivacyGrant {
             let text = try Understanding.text(of: texts)
             let understanding = try Understanding(text, store: store, people: try People.current(store: store), literal: query, context: .current())
             let flags = understanding.applicable.flatMap { understanding.flags(for: $0) ?? [] }
-            let applied = Understanding.command(typed: Argv.typed, text: text, adding: flags, searching: understanding.searchedText)
-            let typed = Understanding.command(typed: Argv.typed, text: text, adding: [], searching: text)
+            let textAt = Self.textIndex(in: Argv.typed, text: text)
+            let applied = Understanding.command(typed: Argv.typed, textAt: textAt, adding: flags, searching: understanding.searchedText)
+            let typed = Understanding.command(typed: Argv.typed, textAt: textAt, adding: [], searching: text)
             var effective = query
             var next = [Next]()
             if applyUnderstood {
@@ -76,6 +77,17 @@ struct SearchCommand: AsyncParsableCommand, NeedsNoPrivacyGrant {
             printMatches(
                 results, rows: try search.rows(for: results, query: effective), query: effective, format: format,
                 understood: understanding.document(applied: applyUnderstood), arguments: applyUnderstood ? applied : nil, more: next)
+        }
+    }
+
+    /// Where the one search text is in `typed`, the command's words first: the word equal to it that, taken out,
+    /// leaves a line the parser reads with no text. An option's value may equal the text, before or after it.
+    static func textIndex(in typed: [String], text: String) -> Int? {
+        typed.indices.dropFirst().first { index in
+            guard typed[index] == text else { return false }
+            var rest = Array(typed.dropFirst())
+            rest.remove(at: index - 1)
+            return (try? parse(rest))?.texts.isEmpty == true
         }
     }
 
@@ -566,9 +578,22 @@ struct ServiceCommand: AsyncParsableCommand {
         @OptionGroup var output: DocumentOptions
 
         func run() async throws {
-            launchctl(["bootout", "\(ServiceCommand.domain)/\(ServiceCommand.label)"], quiet: true)
-            try? FileManager.default.removeItem(at: ServiceCommand.plist)
-            printDone("Removed \(ServiceCommand.label)", format: output.resolved)
+            let format = output.resolved
+            try await runCommand(format: format) { () throws(PoolError) in
+                try Self.remove(loaded: ServiceCommand.state != .notLoaded, stop: ServiceCommand.stop, plist: ServiceCommand.plist)
+                printDone("Removed \(ServiceCommand.label)", format: format)
+            }
+        }
+
+        /// Stops the agent, then removes its file; a step that fails is the command's failure, never a success.
+        static func remove(loaded: Bool, stop: () throws(PoolError) -> Void, plist: URL) throws(PoolError) {
+            if loaded { try stop() }
+            do {
+                try FileManager.default.removeItem(at: plist)
+            } catch CocoaError.fileNoSuchFile {
+            } catch {
+                throw .io("\(plist.path) could not be removed: \(error.localizedDescription)")
+            }
         }
     }
 
@@ -739,7 +764,17 @@ struct LabelCommand: AsyncParsableCommand {
     @Option(help: ArgumentHelp("Photos asked about at once.", valueName: "n"))
     var concurrency = 4
 
-    @OptionGroup var filters: FilterOptions
+    @OptionGroup(title: "Filters") var filters: PhotoFilters
+    @OptionGroup var region: RegionOptions
+    @OptionGroup var page: PageOptions
+
+    enum Order: String, ExpressibleByArgument, CaseIterable { case newest, oldest }
+
+    @Option(help: ArgumentHelp("Which photos come first.", valueName: "newest|oldest"))
+    var sort: Order?
+
+    @Flag(help: "Fold near-duplicates (bursts, retakes) so every photo asked about differs.")
+    var distinct = false
 
     enum LabelFormat: String, ExpressibleByArgument, CaseIterable { case ndjson, json }
 
@@ -751,7 +786,7 @@ struct LabelCommand: AsyncParsableCommand {
 
     func run() async throws {
         let asDocument = json || format == .json
-        try await runCommand(format: .json) { [labels, instructions, decider, acceptUpload, concurrency, filters] () throws(PoolError) in
+        try await runCommand(format: .json) { [labels, instructions, decider, acceptUpload, concurrency, filters, region, page, sort, distinct] () throws(PoolError) in
             let choices: [DecisionClient.Label]
             do {
                 let file = try JSONDecoder().decode([String: String].self, from: Data(contentsOf: URL(filePath: (labels as NSString).expandingTildeInPath)))
@@ -761,8 +796,9 @@ struct LabelCommand: AsyncParsableCommand {
             }
             guard choices.count >= 2 else { throw .query(.invalidArgument("Give at least two labels.")) }
             let client = try decisionClient(decider, acceptUpload: acceptUpload)
-            var query = PhotoQuery()
-            try filters.apply(to: &query)
+            var query = try ListingOptions.query(filters, region, page)
+            if let sort { query.sort = sort == .oldest ? .oldest : .newest }
+            query.distinct = distinct
             query.allowPartial = true
             let (store, embedding) = try makeStore()
             let photos = try await Search(store: store, embedding: embedding).results(for: query).matches.map(\.photo)
@@ -772,27 +808,27 @@ struct LabelCommand: AsyncParsableCommand {
                 if Task.isCancelled { throw .cancelled }
                 let page = Array(photos[start..<min(start + 32, photos.count)])
                 let images = try await Images.loadAll(page, longSide: DecisionClient.longSide, moments: [:])
-                let answers = await withTaskGroup(of: (line: Line, failure: PoolError?).self) { group in
+                let answers = await withTaskGroup(of: (line: Line, outcome: Outcome).self) { group in
                     var pending = page.makeIterator()
                     func addNext() {
                         guard let photo = pending.next() else { return }
                         let image = images[photo.id]
                         group.addTask {
-                            guard let image else { return (Line(id: photo.id, label: nil, probabilities: [:], inputTokens: nil, error: "the photo could not be loaded"), nil) }
+                            guard let image else { return (Line(id: photo.id, label: nil, probabilities: [:], inputTokens: nil, error: "the photo could not be loaded"), .notLoaded) }
                             do {
                                 let reply = try await client.ask(
                                     state: "A photo from a person's own photo library.", photo: image,
                                     questions: ["label": .choice(instructions: instructions, labels: choices)])
                                 let answer = reply.answers["label"]
-                                return (Line(id: photo.id, label: answer?.choice, probabilities: answer?.probabilities ?? [:], inputTokens: reply.inputTokens, error: nil), nil)
+                                return (Line(id: photo.id, label: answer?.choice, probabilities: answer?.probabilities ?? [:], inputTokens: reply.inputTokens, error: nil), .answered)
                             } catch {
                                 let failure = PoolError.wrap(error)
-                                return (Line(id: photo.id, label: nil, probabilities: [:], inputTokens: nil, error: failure.message), failure)
+                                return (Line(id: photo.id, label: nil, probabilities: [:], inputTokens: nil, error: failure.message), .failed(failure))
                             }
                         }
                     }
                     for _ in 0..<max(1, concurrency) { addNext() }
-                    var answers = [(line: Line, failure: PoolError?)]()
+                    var answers = [(line: Line, outcome: Outcome)]()
                     for await answer in group {
                         answers.append(answer)
                         addNext()
@@ -801,9 +837,7 @@ struct LabelCommand: AsyncParsableCommand {
                 }
                 // A stop turns the page's requests into failures; none of them is an answer.
                 if Task.isCancelled { throw .cancelled }
-                // A decider that failed every photo of a page the same way (not running, a key refused) would fail the rest too.
-                let failures = answers.compactMap(\.failure)
-                if let failure = failures.first, failures.count == answers.count, failures.allSatisfy({ $0 == failure }) { throw failure }
+                if let failure = Self.sharedFailure(answers.map(\.outcome)) { throw failure }
                 let lines = answers.map(\.line)
                 // With the reader gone no further page is sent to the decider: `pool label … | head` asks for no more.
                 if asDocument { document += lines } else if try !printStreamed(lines.map { Output.json($0) + "\n" }.joined()) { break }
@@ -813,6 +847,19 @@ struct LabelCommand: AsyncParsableCommand {
             Progress.finish()
             if asDocument { print(Output.list("pool.label/1", document)) }
         }
+    }
+
+    /// What became of one photo of a page.
+    enum Outcome: Equatable {
+        case answered, notLoaded, failed(PoolError)
+    }
+
+    /// The failure of a decider that failed every photo it was asked about the same way (not running, a key refused),
+    /// which would fail the rest too. Photos that could not be loaded were never asked.
+    static func sharedFailure(_ outcomes: [Outcome]) -> PoolError? {
+        let asked = outcomes.filter { $0 != .notLoaded }
+        guard case .failed(let failure) = asked.first, asked.allSatisfy({ $0 == .failed(failure) }) else { return nil }
+        return failure
     }
 }
 

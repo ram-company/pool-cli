@@ -19,6 +19,21 @@ import Testing
         #expect(areas[2].match(Coordinate(latitude: 1.5, longitude: 0.5)) == nil)
     }
 
+    @Test func aPolygonWithHolesAndARadiusThatIsNoDistanceAreRefused() throws {
+        let holed = #"{"type":"Polygon","coordinates":[[[0,0],[0,4],[4,4],[4,0],[0,0]],[[1,1],[1,2],[2,2],[2,1],[1,1]]]}"#
+        let multi = #"{"type":"MultiPolygon","coordinates":[[[[0,0],[0,4],[4,4],[4,0],[0,0]],[[1,1],[1,2],[2,2],[2,1],[1,1]]]]}"#
+        for json in [holed, multi] {
+            #expect(throws: QueryError.self) { try AreaFile.geoJSONCollection(Data(json.utf8), radius: 100) }
+        }
+        for radius in ["-5", "0", "\"far\""] {
+            let json = #"{"type":"Feature","properties":{"name":"Spot","radius":\#(radius)},"geometry":{"type":"Point","coordinates":[1,1]}}"#
+            #expect(throws: QueryError.self) { try AreaFile.geoJSONCollection(Data(json.utf8), radius: 100) }
+        }
+        // A blank column a map tool exports is no radius: the default holds.
+        let blank = #"{"type":"Feature","properties":{"name":"Spot","radius":null},"geometry":{"type":"Point","coordinates":[1,1]}}"#
+        #expect(try AreaFile.geoJSONCollection(Data(blank.utf8), radius: 100).areas.map(\.shape) == [.circle(center: Coordinate(latitude: 1, longitude: 1), radius: 100)])
+    }
+
     @Test func csvSkipsAHeaderRow() throws {
         let areas = try AreaFile.csvCollection("lat,lon,name\n39.95,-75.16,Love Park\n", radius: 80).areas
         #expect(areas == [Area(name: "Love Park", shape: .circle(center: Coordinate(latitude: 39.95, longitude: -75.16), radius: 80))])

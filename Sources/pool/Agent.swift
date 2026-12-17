@@ -66,46 +66,9 @@ struct DoctorCommand: AsyncParsableCommand {
             next: Next("pool index --retry-failures", why: "Tries the photos no pass could read once more."))
     }
 
-    static func checks() -> [Check] {
+    /// The model, the index and what it holds, once the settings they are read through can be read.
+    private static func libraryChecks(access: PhotoLibrarySource.Access, fullDiskAccess: Next) -> [Check] {
         var checks = [Check]()
-        let running = runningProgram.resolvingSymlinksInPath().path
-        // System Settings lists the app pool is the executable of; a build run outside one has only its path.
-        let grantee = Bundle.main.bundleURL.pathExtension == "app" ? Bundle.main.bundleURL.resolvingSymlinksInPath().path : running
-        let version = ToolVersion.current.map { "pool \($0) at " } ?? ""
-        // The app sits under a folder Finder hides, so the picker behind + needs the path typed.
-        let fullDiskAccess = Next(
-            #"open "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles""#,
-            why: "Opens Full Disk Access in System Settings. The person at the Mac clicks +, presses Cmd-Shift-G and pastes \(grantee).")
-        checks.append(InstalledCopy.isPlaced(runningProgram)
-            ? Check(name: "binary", status: .ok, detail: version + running, next: nil)
-            : Check(name: "binary", status: .warn,
-                    detail: "\(version)\(running) is not the installed copy; macOS keeps a separate Photos grant for each path, so install pool with its installer, `install.sh`, which also places a build of your own (`POOL_INSTALL_FROM`)",
-                    next: nil))
-
-        let access = PhotoLibrarySource.access
-        // Each state has its own way out; a restricted Mac has none the person can take.
-        let refusal: PoolError? = switch access {
-        case .authorized: nil
-        case .notDetermined: .access(.notDetermined)
-        case .denied: .access(.denied)
-        case .limited: .access(.limited)
-        case .restricted: .access(.restricted)
-        }
-        if let refusal {
-            checks.append(Check(
-                name: "photos", status: access == .notDetermined ? .warn : .fail,
-                detail: ["access is \(access.rawValue)", refusal.hint].compactMap(\.self).joined(separator: ": "), next: refusal.next.first))
-        } else {
-            checks.append(Check(name: "photos", status: .ok, detail: "full access", next: nil))
-        }
-
-        if access == .authorized, !macInternals.photoLibrary().readsCopiesFromDisk {
-            checks.append(Check(
-                name: "library files", status: .warn,
-                detail: "`pool` cannot use its faster way of loading photos, so indexing waits whenever Photos is busy; Full Disk Access for `pool` usually fixes this",
-                next: fullDiskAccess))
-        }
-
         do throws(PoolError) {
             let model = try SearchModel.active
             checks.append(model.isInstalled
@@ -155,6 +118,56 @@ struct DoctorCommand: AsyncParsableCommand {
             ))
         } catch {
             checks.append(Check(name: "index", status: .fail, detail: [error.message, error.hint].compactMap { $0 }.joined(separator: " "), next: error.next.first))
+        }
+        return checks
+    }
+
+    static func checks() -> [Check] {
+        var checks = [Check]()
+        let running = runningProgram.resolvingSymlinksInPath().path
+        // System Settings lists the app pool is the executable of; a build run outside one has only its path.
+        let grantee = Bundle.main.bundleURL.pathExtension == "app" ? Bundle.main.bundleURL.resolvingSymlinksInPath().path : running
+        let version = ToolVersion.current.map { "pool \($0) at " } ?? ""
+        // The app sits under a folder Finder hides, so the picker behind + needs the path typed.
+        let fullDiskAccess = Next(
+            #"open "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles""#,
+            why: "Opens Full Disk Access in System Settings. The person at the Mac clicks +, presses Cmd-Shift-G and pastes \(grantee).")
+        checks.append(InstalledCopy.isPlaced(runningProgram)
+            ? Check(name: "binary", status: .ok, detail: version + running, next: nil)
+            : Check(name: "binary", status: .warn,
+                    detail: "\(version)\(running) is not the installed copy; macOS keeps a separate Photos grant for each path, so install pool with its installer, `install.sh`, which also places a build of your own (`POOL_INSTALL_FROM`)",
+                    next: nil))
+
+        let access = PhotoLibrarySource.access
+        // Each state has its own way out; a restricted Mac has none the person can take.
+        let refusal: PoolError? = switch access {
+        case .authorized: nil
+        case .notDetermined: .access(.notDetermined)
+        case .denied: .access(.denied)
+        case .limited: .access(.limited)
+        case .restricted: .access(.restricted)
+        }
+        if let refusal {
+            checks.append(Check(
+                name: "photos", status: access == .notDetermined ? .warn : .fail,
+                detail: ["access is \(access.rawValue)", refusal.hint].compactMap(\.self).joined(separator: ": "), next: refusal.next.first))
+        } else {
+            checks.append(Check(name: "photos", status: .ok, detail: "full access", next: nil))
+        }
+
+        if access == .authorized, !macInternals.photoLibrary().readsCopiesFromDisk {
+            checks.append(Check(
+                name: "library files", status: .warn,
+                detail: "`pool` cannot use its faster way of loading photos, so indexing waits whenever Photos is busy; Full Disk Access for `pool` usually fixes this",
+                next: fullDiskAccess))
+        }
+
+        do throws(PoolError) {
+            _ = try PoolSettings.load()
+            checks += Self.libraryChecks(access: access, fullDiskAccess: fullDiskAccess)
+        } catch {
+            // The model and the index are read through the settings, so they would only fail again with this.
+            checks.append(Check(name: "settings", status: .fail, detail: error.message, next: error.next.first))
         }
 
         let pid = IndexLock.holder(for: PhotoStore.defaultURL)

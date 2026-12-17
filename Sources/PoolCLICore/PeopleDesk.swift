@@ -43,6 +43,23 @@ public struct PeopleDesk: Sendable {
         try People.current(store: store)
     }
 
+    /// One reading of what the person said and of everyone it gives, for a surface that asks several
+    /// things of one moment: the review's next card reads once, not once per question.
+    public struct Reading: Sendable {
+        let record: PeopleRecord
+        let current: People
+    }
+
+    public func read() throws(PoolError) -> Reading {
+        let record = try people.load()
+        return Reading(record: record, current: try People.current(store: store, record: record))
+    }
+
+    private func read(unless given: Reading?) throws(PoolError) -> Reading {
+        if let given { return given }
+        return try read()
+    }
+
     /// What a surface showed when it asked about a group: the faces in it and the revision of what
     /// the person had said so far. A change that carries it is refused with `people.changed` when
     /// either has moved since, so an answer never lands on something the person did not see.
@@ -153,8 +170,8 @@ public struct PeopleDesk: Sendable {
         public var groups: Int
     }
 
-    public func list(includingHidden: Bool = false) throws(PoolError) -> [PersonRow] {
-        try current().people.filter { includingHidden || !$0.hidden }.map { person in
+    public func list(includingHidden: Bool = false, in reading: Reading? = nil) throws(PoolError) -> [PersonRow] {
+        try read(unless: reading).current.people.filter { includingHidden || !$0.hidden }.map { person in
             PersonRow(
                 id: person.id, name: person.name, kind: person.isOwner ? "me" : "person", origin: person.origin.rawValue,
                 photos: person.photoRows.count, faces: person.faces.count, groups: person.groups.count)
@@ -210,13 +227,13 @@ public struct PeopleDesk: Sendable {
 
     /// The unnamed groups as `groups` lists them, each with what a surface that shows one hands
     /// back with the answer. Rows and snapshots come from one reading of the index and the record.
-    public func reviewable(minimumFaces: Int = 1) throws(PoolError) -> [(group: GroupRow, seen: Seen)] {
-        try rows(unnamed: true, minimumFaces: minimumFaces).rows
+    public func reviewable(minimumFaces: Int = 1, in reading: Reading? = nil) throws(PoolError) -> [(group: GroupRow, seen: Seen)] {
+        try rows(unnamed: true, minimumFaces: minimumFaces, in: reading).rows
     }
 
-    private func rows(unnamed: Bool, minimumFaces: Int) throws(PoolError) -> (rows: [(group: GroupRow, seen: Seen)], all: Int) {
-        let record = try people.load()
-        let current = try People.current(store: store, record: record)
+    private func rows(unnamed: Bool, minimumFaces: Int, in reading: Reading? = nil) throws(PoolError) -> (rows: [(group: GroupRow, seen: Seen)], all: Int) {
+        let reading = try read(unless: reading)
+        let record = reading.record, current = reading.current
         try requireFaces(current)
         let likeness = try current.likenesses(store: store, record: record)
         let rows = current.groups.filter { $0.faces.count >= minimumFaces && (!unnamed || ($0.person == nil && !$0.ignored && !$0.mixed)) }.map { group in
@@ -244,8 +261,8 @@ public struct PeopleDesk: Sendable {
 
     /// The faces a sheet of these groups and people shows, best shots first: per target up to `count`,
     /// and for a group one more, the face least like the others.
-    public func sheetFaces(for targets: [String], count: Int? = nil) throws(PoolError) -> [(face: FaceRecord, row: SheetFace)] {
-        let current = try current()
+    public func sheetFaces(for targets: [String], count: Int? = nil, in reading: Reading? = nil) throws(PoolError) -> [(face: FaceRecord, row: SheetFace)] {
+        let current = try read(unless: reading).current
         try requireFaces(current)
         guard !targets.isEmpty else { throw .query(.invalidArgument("Give at least one group (g12) or person.")) }
         guard targets.count <= Images.maximumSheetCount / 2 else {

@@ -67,7 +67,8 @@ import Testing
         #expect(throws: PoolError.people(.noFaceModel)) { try FaceEmbedding(model: FaceEmbedders.apple, embedders: without.faces, openModel: without.openFaceModel) }
         #expect(throws: PoolError.people(.noFaceModel)) { try FaceEmbedding(embedders: without.faces, openModel: without.openFaceModel) }
         #expect(throws: PoolError.people(.faceModelNotInstalled("sface"))) { try FaceEmbedding(model: "SFace", embedders: without.faces, openModel: without.openFaceModel) }
-        #expect(try FaceEmbedding(model: "feature-print", embedders: without.faces, openModel: without.openFaceModel).source == "feature-print")
+        // The benchmark's baseline makes vectors nothing groups, so a pass cannot ask for it.
+        #expect(#expect(throws: PoolError.self) { try FaceEmbedding(model: "feature-print", embedders: without.faces, openModel: without.openFaceModel) }?.code == "query.invalid_argument")
     }
 
     @Test func theOpenModelIsAskedForOnlyWithoutMacOSsOwnAndWithoutAnID() throws {
@@ -80,7 +81,6 @@ import Testing
         }
         #expect(try FaceEmbedding(embedders: apple, openModel: open).source == FaceEmbedders.appleSourceID)
         #expect(try FaceEmbedding(model: "apple", embedders: apple, openModel: open).source == FaceEmbedders.appleSourceID)
-        #expect(try FaceEmbedding(model: "feature-print", embedders: none, openModel: open).source == "feature-print")
         #expect(throws: PoolError.people(.faceModelNotInstalled("auraface"))) { try FaceEmbedding(model: "auraface", embedders: none, openModel: open) }
         #expect(throws: PoolError.people(.noFaceModel)) { try FaceEmbedding(model: "apple", embedders: none, openModel: open) }
         #expect(asked == 0)
@@ -147,7 +147,7 @@ import Testing
         #expect(try world.photos(of: "Anna") == [1: 24])
         #expect(try world.photos(of: "Bob") == [9: 24])
         #expect(try world.desk.groups(unnamed: true).isEmpty)
-        #expect(throws: PoolError.self) { try world.desk.name("g\(group.id)", as: "Cem") }
+        #expect(#expect(throws: PoolError.self) { try world.desk.name("g\(group.id)", as: "Casey") }?.message.contains("told apart") == true)
         // Grouping again reads what the person said now, and everyone has all their faces back.
         #expect(try People.regroup(store: world.store, record: world.people.load(), options: merging).groups == 2)
         #expect(try world.photos(of: "Anna") == [1: 30])
@@ -242,15 +242,15 @@ import Testing
         try world.add(person: 1, count: 12, faces: &faces)
         try world.regroup()
         let group = try world.group(of: 1)
-        try namePhotos(world, [("AAAA-1111", "Naz", 1, 9)])
-        #expect(try world.desk.groups().map(\.person) == ["Naz"])
+        try namePhotos(world, [("AAAA-1111", "Sam", 1, 9)])
+        #expect(try world.desk.groups().map(\.person) == ["Sam"])
         // "This group is not who Photos says" can be said while the name is only a suggestion.
-        _ = try world.desk.different(group, "Naz")
+        _ = try world.desk.different(group, "Sam")
         #expect(try world.desk.groups().map(\.person) == [nil])
         #expect(try world.desk.groups(unnamed: true).map(\.faces) == [12])
-        #expect(try #require(try world.current().person(matching: "Naz")).faces.isEmpty)
+        #expect(try #require(try world.current().person(matching: "Sam")).faces.isEmpty)
         // It holds when the names arrive again after it was said.
-        try namePhotos(world, [("AAAA-1111", "Naz", 1, 12)])
+        try namePhotos(world, [("AAAA-1111", "Sam", 1, 12)])
         #expect(try world.desk.groups().map(\.person) == [nil])
     }
 

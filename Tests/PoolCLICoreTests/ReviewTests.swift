@@ -97,8 +97,8 @@ import Testing
         #expect(several.text == "An")
         // A paste is one line with nothing a terminal would act on.
         var pasted = LineEditor()
-        pasted.handle(.paste("Deniz\u{1B}[31m\nrm -rf"))
-        #expect(pasted.text == "Deniz[31m")
+        pasted.handle(.paste("Jordan\u{1B}[31m\nrm -rf"))
+        #expect(pasted.text == "Jordan[31m")
         // The joiners that hold an emoji or a Persian word together stay; other invisible marks go.
         var joined = LineEditor()
         joined.handle(.paste("👩\u{200D}👧 می\u{200C}خواهم\u{200B}\u{202E}"))
@@ -170,14 +170,43 @@ import Testing
 
 @Suite(.hermetic) struct PeopleReviewTests {
     /// Three groups of 12, 10 and 8 faces, none named.
-    private func world() throws -> PeopleWorld {
-        let world = try PeopleWorld()
+    private func world(wrapping: ((InMemoryPeopleStore) -> any PeopleStore)? = nil) throws -> PeopleWorld {
+        let world = try PeopleWorld(wrapping: wrapping)
         var faces = MadeUpFaces()
         try world.add(person: 1, count: 12, faces: &faces)
         try world.add(person: 2, count: 10, faces: &faces)
         try world.add(person: 3, count: 8, faces: &faces)
         try world.regroup()
         return world
+    }
+
+    /// Counts how often the record is read: each reading derives everyone from every face.
+    private final class CountingStore: PeopleStore {
+        let inner: InMemoryPeopleStore
+        let loads = Mutex(0)
+
+        init(_ inner: InMemoryPeopleStore) { self.inner = inner }
+
+        func load() -> PeopleRecord {
+            loads.withLock { $0 += 1 }
+            return inner.load()
+        }
+
+        func save(_ record: PeopleRecord, replacing revision: Int) throws(PeopleError) { try inner.save(record, replacing: revision) }
+    }
+
+    @Test func theNextCardIsOneReadingOfEveryone() throws {
+        let counting = Mutex<CountingStore?>(nil)
+        let world = try world { inner in
+            let store = CountingStore(inner)
+            counting.withLock { $0 = store }
+            return store
+        }
+        let store = try #require(counting.withLock { $0 })
+        var review = try PeopleReview(desk: world.desk)
+        store.loads.withLock { $0 = 0 }
+        #expect(try review.handle(.character("s")) == .newFaces)
+        #expect(store.loads.withLock { $0 } == 1)
     }
 
     private func type(_ text: String, into review: inout PeopleReview) throws {
@@ -330,13 +359,13 @@ import Testing
 
     @Test func aNameTwoPeopleShareIsNotGuessedAt() throws {
         let world = try world()
-        // Photos names two different people "Naz", each by where their faces are.
-        let named = (0..<9).map { NamedFace(person: "AAAA-1111", name: "Naz", isOwner: false, photo: "photo-1-\($0)", x: 0.5, y: 0.5) }
-            + (0..<8).map { NamedFace(person: "BBBB-2222", name: "Naz", isOwner: false, photo: "photo-2-\($0)", x: 0.5, y: 0.5) }
+        // Photos names two different people "Sam", each by where their faces are.
+        let named = (0..<9).map { NamedFace(person: "AAAA-1111", name: "Sam", isOwner: false, photo: "photo-1-\($0)", x: 0.5, y: 0.5) }
+            + (0..<8).map { NamedFace(person: "BBBB-2222", name: "Sam", isOwner: false, photo: "photo-2-\($0)", x: 0.5, y: 0.5) }
         try world.store.syncNamedFaces(named, source: "a")
         try world.store.syncAlbums([
-            PhotoAlbum(id: "AAAA-1111", title: "Naz", kind: .person, photoIDs: (0..<9).map { "photo-1-\($0)" }),
-            PhotoAlbum(id: "BBBB-2222", title: "Naz", kind: .person, photoIDs: (0..<8).map { "photo-2-\($0)" }),
+            PhotoAlbum(id: "AAAA-1111", title: "Sam", kind: .person, photoIDs: (0..<9).map { "photo-1-\($0)" }),
+            PhotoAlbum(id: "BBBB-2222", title: "Sam", kind: .person, photoIDs: (0..<8).map { "photo-2-\($0)" }),
         ], source: "a")
         var review = try PeopleReview(desk: world.desk)
         guard case .who(let card) = review.screen else {
@@ -344,19 +373,19 @@ import Testing
             return
         }
         #expect(card.group.faces == 8)
-        try type("Naz", into: &review)
+        try type("Sam", into: &review)
         #expect(try review.handle(.enter) == .redraw)
         #expect(try review.handle(.enter) == .redraw)
-        #expect(review.message?.contains("2 people are called Naz") == true)
+        #expect(review.message?.contains("2 people are called Sam") == true)
         #expect(world.people.load().decisions.isEmpty)
     }
 
     @Test func aFaceLeftOutOfSomeoneOnlyPhotosNamesIsLeftOut() throws {
         let world = try world()
-        // Photos names the first made-up person "Naz"; pool has no person of its own for them yet.
-        let named = (0..<9).map { NamedFace(person: "AAAA-1111", name: "Naz", isOwner: false, photo: "photo-1-\($0)", x: 0.5, y: 0.5) }
+        // Photos names the first made-up person "Sam"; pool has no person of its own for them yet.
+        let named = (0..<9).map { NamedFace(person: "AAAA-1111", name: "Sam", isOwner: false, photo: "photo-1-\($0)", x: 0.5, y: 0.5) }
         try world.store.syncNamedFaces(named, source: "a")
-        try world.store.syncAlbums([PhotoAlbum(id: "AAAA-1111", title: "Naz", kind: .person, photoIDs: (0..<9).map { "photo-1-\($0)" })], source: "a")
+        try world.store.syncAlbums([PhotoAlbum(id: "AAAA-1111", title: "Sam", kind: .person, photoIDs: (0..<9).map { "photo-1-\($0)" })], source: "a")
         var review = try PeopleReview(desk: world.desk)
         guard case .who(let card) = review.screen else {
             Issue.record("expected the largest group nobody named")
@@ -365,14 +394,14 @@ import Testing
         #expect(card.group.faces == 10)
         _ = try review.handle(.character("2"))
         _ = try review.handle(.character("r"))
-        try type("Naz", into: &review)
+        try type("Sam", into: &review)
         #expect(try review.handle(.enter) == .redraw)
         #expect(try review.handle(.enter) == .newFaces)
-        // The first decision about Naz gives them an id of pool's own; the face left out follows that id.
-        #expect(try world.photos(of: "Naz") == [1: 12, 2: 9])
+        // The first decision about Sam gives them an id of pool's own; the face left out follows that id.
+        #expect(try world.photos(of: "Sam") == [1: 12, 2: 9])
         #expect(world.people.load().revision == 1)
-        let naz = try #require(world.people.load().people.first)
-        #expect(review.commands == ["pool people merge \(card.group.id) --into \(naz.id)", "pool people remove-face \(card.faces[1].row.face) --person \(naz.id)"])
+        let sam = try #require(world.people.load().people.first)
+        #expect(review.commands == ["pool people merge \(card.group.id) --into \(sam.id)", "pool people remove-face \(card.faces[1].row.face) --person \(sam.id)"])
         #expect(try review.handle(.character("u")) == .newFaces)
         #expect(world.people.load().people.isEmpty)
     }

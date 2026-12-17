@@ -57,7 +57,13 @@ public enum AreaFile: Sendable {
             guard let geometry = feature["geometry"] as? [String: Any] else { continue }
             let properties = feature["properties"] as? [String: Any]
             let name = (properties?["name"] ?? properties?["title"]) as? String
-            let featureRadius = (properties?["radius"] as? Double) ?? radius
+            var featureRadius = radius
+            if let value = properties?["radius"], !(value is NSNull) {
+                guard let given = value as? Double, given.isFinite, given > 0 else {
+                    throw .invalidAreas("the radius of \(name.map { "\"\($0)\"" } ?? "an area") is not a positive number of meters")
+                }
+                featureRadius = given
+            }
             let index = kept.count
             areas += try shapes(geometry).map { Area(name: name, shape: $0.withRadius(featureRadius), feature: index) }
             kept.append((try? JSONSerialization.data(withJSONObject: feature)) ?? Data())
@@ -73,12 +79,12 @@ public enum AreaFile: Sendable {
         case "MultiPoint":
             return try (coordinates as? [Any] ?? []).map { value throws(QueryError) in .circle(center: try point(value), radius: 0) }
         case "Polygon":
-            guard let rings = coordinates as? [Any], let outer = rings.first else { return [] }
+            guard let rings = coordinates as? [Any], let outer = try outerRing(rings) else { return [] }
             return [.polygon(try ring(outer))]
         case "MultiPolygon":
             var polygons = [Area.Shape]()
             for value in coordinates as? [Any] ?? [] {
-                guard let rings = value as? [Any], let outer = rings.first else { continue }
+                guard let rings = value as? [Any], let outer = try outerRing(rings) else { continue }
                 polygons.append(.polygon(try ring(outer)))
             }
             return polygons
@@ -89,6 +95,14 @@ public enum AreaFile: Sendable {
         default:
             return []
         }
+    }
+
+    /// A polygon's area is its outer ring: one with holes is refused, since photos inside a hole would count as inside.
+    private static func outerRing(_ rings: [Any]) throws(QueryError) -> Any? {
+        guard rings.count <= 1 else {
+            throw .invalidAreas("a polygon has holes, which pool does not read: give the area without them, or each part as a polygon of its own")
+        }
+        return rings.first
     }
 
     // GeoJSON positions are [longitude, latitude].

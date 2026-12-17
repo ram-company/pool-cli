@@ -19,8 +19,11 @@ public enum Deciders: Sendable {
     /// Clef-flash (9B, vision) in the llama.cpp team's 4-bit build: `ollama pull` this name.
     public static let localClef = "hf.co/ggml-org/Clef-Flash-GGUF:Q4_K_M"
 
+    /// The decider asked when neither a flag nor `verify.decider` names one: nothing leaves the Mac.
+    public static let defaultID = "clef-local"
+
     public static let builtIn = [
-        Decider(id: "clef-local", provider: "ollama", model: localClef),
+        Decider(id: defaultID, provider: "ollama", model: localClef),
         Decider(id: "clef", provider: "cloudflare", model: "@cf/cloudflare/clef"),
         Decider(id: "clef-flash", provider: "cloudflare", model: "@cf/cloudflare/clef-flash"),
         Decider(id: "jev", provider: "jev", model: "jev-latest"),

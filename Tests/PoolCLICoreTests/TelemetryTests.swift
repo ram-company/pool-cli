@@ -138,6 +138,23 @@ import Testing
         #expect(try telemetry.status(off: nil).queued.map(\.id) == ["late"])
     }
 
+    /// A watcher runs for days, and the collector refuses a batch with any event past a day.
+    @Test func aRunLongerThanADayIsSentAsADay() async throws {
+        let day = 86_400_000
+        #expect(Telemetry.Event(command: "index", options: ["--watch"], outcome: "cancelled", exitCode: 143, milliseconds: 3 * day, interactive: false, version: "1").milliseconds == day)
+        // One an older pool kept without the bound.
+        var kept = event("old")
+        kept.milliseconds = 3 * day
+        let collector = Collector(204)
+        let telemetry = Telemetry(file: file, endpoint: URL(string: "https://example.invalid/")!, send: collector.send)
+        try telemetry.record(kept)
+        #expect(try telemetry.status(off: nil).queued.map(\.milliseconds) == [day])
+        try await telemetry.flush()
+        struct Body: Decodable { struct Event: Decodable { let milliseconds: Int }; let events: [Event] }
+        let sent = try collector.bodies.withLock { try $0.map { try JSONDecoder().decode(Body.self, from: $0) } }
+        #expect(sent.flatMap(\.events).map(\.milliseconds) == [day])
+    }
+
     @Test func onlyTheNewestWaitWhenTheCollectorIsNeverReached() throws {
         let telemetry = Telemetry(file: file, send: { _ in nil })
         for index in 0..<(Telemetry.room + 5) { try telemetry.record(event("\(index)")) }

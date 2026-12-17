@@ -20,13 +20,11 @@ public enum Keys: Sendable {
         var keys: [String: String]
     }
 
-    private static let partialSuffix = PrivateFile.partialSuffix
-
     /// Whether the entry is the keys file, or a save a crash left unfinished, by its own word and not
     /// by its name alone: `pool uninstall` removes only these.
     static func owns(_ name: String, _ file: URL) -> Bool {
-        guard name == fileName || (name.hasPrefix(fileName + ".") && name.hasSuffix(partialSuffix)) else { return false }
-        return (try? read(file)) != nil
+        let isOwn = { (file: URL) in (try? read(file)) != nil }
+        return name == fileName ? isOwn(file) : PrivateFile.isUnfinishedSave(name, of: fileName, at: file, isOwn: isOwn)
     }
 
     public static func key(for provider: Provider) throws(PoolError) -> String? {
