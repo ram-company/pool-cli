@@ -26,24 +26,27 @@ import Testing
     }
 
     @Test(arguments: [
-        ("pool uninstall --yes", "--yes"),
-        ("pool search \"a dog\" --format ids | pool delete - --yes", "--yes"),
-        ("/opt/homebrew/bin/pool models install gemini-embedding-2 --accept-upload", "--accept-upload"),
-        ("cd /tmp && pool models install metaclip2-b16 --accept-license", "--accept-license"),
-        ("pool hide - --ask-again --yes < ids.txt", "--ask-again"),
+        "pool uninstall --yes",
+        "pool search \"a dog\" --format ids | pool delete - --yes",
+        "/opt/homebrew/bin/pool hide --yes x",
+        "cd /tmp && pool albums delete Trip --yes",
+        "pool search \"a dog\" --format ids | xargs pool delete --yes",
+        "POOL_DATA=/tmp/try pool uninstall --yes",
+        "pool hide - \\\n  --yes < ids.txt",
     ])
-    func theConsentHookPutsAnAgreementFlagBeforeThePerson(command: String, flag: String) throws {
+    func theConsentHookPutsAnAgreementFlagBeforeThePerson(command: String) throws {
         let reply = try #require(try consentHook(command))
         let output = try #require(reply["hookSpecificOutput"] as? [String: Any])
         #expect(output["hookEventName"] as? String == "PreToolUse")
         #expect(output["permissionDecision"] as? String == "ask")
-        #expect((output["permissionDecisionReason"] as? String)?.contains(flag) == true)
+        #expect((output["permissionDecisionReason"] as? String)?.contains("--yes") == true)
     }
 
     @Test func theConsentHookKnowsEveryAgreementFlag() throws {
         for flag in Argv.agreements.sorted() {
-            let reply = try consentHook("pool delete - \(flag)")
-            #expect((reply?["hookSpecificOutput"] as? [String: Any])?["permissionDecision"] as? String == "ask", "\(flag)")
+            let output = try consentHook("pool delete - \(flag)")?["hookSpecificOutput"] as? [String: Any]
+            #expect(output?["permissionDecision"] as? String == "ask", "\(flag)")
+            #expect((output?["permissionDecisionReason"] as? String)?.contains(flag) == true, "\(flag)")
         }
     }
 
