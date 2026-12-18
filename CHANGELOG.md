@@ -2,6 +2,10 @@
 
 Each release of `pool` has a section here, newest first. A release's notes on GitHub are its section, the lines under `## <version>`.
 
+## 0.2.19
+
+- `pool` is built with PoolKit 0.7.2 (adds `PoolConfig.standard(directory:modelDirectory:searchesText: false)` for a 93 MB image-only model install). Nothing changes in what `pool` does, and the index's format on disk is the same.
+
 ## 0.2.18
 
 - `pool` is built with PoolKit 0.7.1 (adds `IndexOptions.readsFaces`, `PhotoIndex.person(containing:)`, `PhotoIndex.index(in:)`, Debug-build face speed warning, and macro-free `PoolKit` builds). Nothing changes in what `pool` does, and the index's format on disk is the same.
