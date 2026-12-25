@@ -34,6 +34,12 @@ import Testing
         #expect(try AreaFile.geoJSONCollection(Data(blank.utf8), radius: 100).areas.map(\.shape) == [.circle(center: Coordinate(latitude: 1, longitude: 1), radius: 100)])
     }
 
+    @Test func aByteOrderMarkDoesNotCostTheFirstArea() throws {
+        let file = temporaryURL("areas").appendingPathExtension("csv")
+        try Data("\u{FEFF}41.7,44.8,First\n41.8,44.9,Second\n".utf8).write(to: file)
+        #expect(try AreaFile.load(file, defaultRadius: 80).map(\.name) == ["First", "Second"])
+    }
+
     @Test func csvSkipsAHeaderRow() throws {
         let areas = try AreaFile.csvCollection("lat,lon,name\n39.95,-75.16,Love Park\n", radius: 80).areas
         #expect(areas == [Area(name: "Love Park", shape: .circle(center: Coordinate(latitude: 39.95, longitude: -75.16), radius: 80))])
