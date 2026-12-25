@@ -29,8 +29,7 @@ public enum Images: Sendable {
         let dates = Dictionary(records.map { ($0.id, $0.creationDate) }, uniquingKeysWith: { first, _ in first })
         let images = try await loadAll(records, longSide: CGFloat(cell), moments: moments)
 
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyy-MM-dd"
+        let formatter = DateFormatter.fixed("yyyy-MM-dd")
         try sheet(ids.enumerated().map { index, id in
             let date = dates[id].flatMap { $0 }.map(formatter.string(from:)) ?? "no date"
             return (images[id], labels.flatMap { index < $0.count ? $0[index] : nil } ?? "\(index + 1)  \(date)")
@@ -146,8 +145,7 @@ public enum Images: Sendable {
         } catch {
             throw .io(error.localizedDescription)
         }
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyy-MM-dd_HHmmss"
+        let formatter = DateFormatter.fixed("yyyy-MM-dd_HHmmss")
         let write: (CGImage, PhotoRecord) throws(PoolError) -> Export.File = { image, record throws(PoolError) in
             let stem = record.creationDate.map(formatter.string(from:)) ?? "undated"
             // PhotoKit ids are `UUID/L0/001`: the UUID is the unique part. Files keep their own name.

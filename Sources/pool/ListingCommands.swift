@@ -28,8 +28,7 @@ struct EventsCommand: AsyncParsableCommand, NeedsNoPrivacyGrant {
             let next = events.first.map { [Next("pool search --event \($0.id) --limit 50", why: "Every photo from the first event listed.")] } ?? []
             let more = Next.page(offset: query.offset, shown: events.count, of: totalCount, "events")
             printList("pool.events/1", events, totalCount: totalCount, extra: Resolved(query, coverage: coverage), next: next, more: more, format: format, id: { "\($0.id)" }) {
-                let formatter = DateFormatter()
-                formatter.dateFormat = "yyyy-MM-dd HH:mm"
+                let formatter = DateFormatter.fixed("yyyy-MM-dd HH:mm")
                 for event in events {
                     let coordinates = event.latitude.map { String(format: "%.4f,%.4f", $0, event.longitude ?? 0) } ?? ""
                     let place: String = event.place.map(Output.terminalSafe) ?? coordinates

@@ -49,6 +49,15 @@ import Testing
 }
 
 @Suite(.hermetic) struct OutputTests {
+    /// In a process of its own, with the calendar a Mac in Thailand uses.
+    @Test func aDateIsWrittenInTheGregorianYearWhateverTheMacsCalendar() async {
+        await #expect(processExitsWith: .success) {
+            UserDefaults.standard.setVolatileDomain(["AppleLocale": "th_TH@calendar=buddhist"], forName: UserDefaults.argumentDomain)
+            precondition(Calendar.current.identifier == .buddhist)
+            precondition(DateFormatter.fixed("yyyy").string(from: Date(timeIntervalSince1970: 1_000_000_000)) == "2001")
+        }
+    }
+
     @Test func terminalTextLosesControlCodesAndDirectionOverridesButKeepsLetters() {
         #expect(Output.terminalSafe("Skate\u{1B}[2J park\u{202E}gpj.exe\u{E0041}") == "Skate[2J parkgpj.exe")
         #expect(Output.terminalSafe("Тбилиси 🛹") == "Тбилиси 🛹")
