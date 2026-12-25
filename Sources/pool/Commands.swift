@@ -379,6 +379,8 @@ struct AreasCommand: AsyncParsableCommand {
                 let client = try decisionClient(decider, acceptUpload: acceptUpload)
                 results = try await AreaSearch.verify(results, text: texts[0], perArea: perArea, store: store, verifier: ClefVerifier(client: client)) { done, total in
                     Progress.line("Asking \(client.model): \(done) of \(total) areas")
+                } paused: { wait in
+                    Progress.line("\(client.model) is over its rate limit: waiting \(wait.components.seconds) s")
                 }
                 Progress.finish()
             }
