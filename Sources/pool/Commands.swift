@@ -351,7 +351,7 @@ struct AreasCommand: AsyncParsableCommand {
 
     /// Verifying looks further down each area's ranking, so rejected picks can be replaced.
     static func candidates(_ perArea: Int, verify: Bool) -> Int {
-        verify ? perArea * 3 : perArea
+        verify ? min(perArea, .max / 3) * 3 : perArea
     }
 
     func run() async throws {
