@@ -50,7 +50,8 @@ public struct HostInternals: Sendable {
 
     /// The source id the vectors of the model `--face-model` names are stored under.
     public func faceSource(forModel id: String) -> String {
-        id == FaceEmbedders.apple ? FaceEmbedders.appleSourceID : id.lowercased()
+        let id = id.lowercased()
+        return id == FaceEmbedders.apple ? FaceEmbedders.appleSourceID : id
     }
 
     /// What reads faces with the models installed: the plain pass when it has a model to pick, and each connector
