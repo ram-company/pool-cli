@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import Synchronization
 @_spi(PoolCLI) @testable import PoolCLICore
 import Testing
 @_spi(PoolCLI) import PoolSearch
@@ -44,29 +45,67 @@ private func clefAnswer(_ probability: Double) -> [String: Any] {
         #expect(DecisionClient.fitted(try blankImage(width: 640, height: 480)).width == 640)
     }
 
-    @Test func aRejectedPickMakesRoomForTheNextCandidate() async throws {
+    /// A folder of photos in an index, for areas whose picks are read and asked about.
+    private func photos(_ names: [String]) async throws -> (store: PhotoStore, ids: [String]) {
         let root = temporaryURL("verify")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let jpeg = try #require(Images.jpegData(try blankImage(width: 64, height: 48), quality: 0.8))
-        for name in ["a", "b", "c"] { try jpeg.write(to: root.appending(path: "\(name).jpg")) }
+        for name in names { try jpeg.write(to: root.appending(path: "\(name).jpg")) }
         let source = try FolderSource(root: root)
         let store = try PhotoStore(url: root.appending(path: "index.sqlite"), signature: "test")
         let records = try await source.assets()
         _ = try store.sync(records, source: source.id)
-        let ids = records.map(\.id).sorted()
-        let hits = ids.map { AreaHit(id: $0, kind: "photo", date: nil, score: 0.1, moment: nil, meters: 0, verified: nil, latitude: 0, longitude: 0) }
-        let result = AreaResult(feature: 0, name: "spot", count: 3, matches: hits)
+        return (store, records.map(\.id).sorted())
+    }
 
+    private func area(_ feature: Int, _ ids: [String]) -> AreaResult {
+        AreaResult(feature: feature, name: "spot", count: ids.count, matches: ids.map {
+            AreaHit(id: $0, kind: "photo", date: nil, score: 0.1, moment: nil, meters: 0, verified: nil, latitude: 0, longitude: 0)
+        })
+    }
+
+    private func verifier(host: String) -> ClefVerifier {
+        let provider = Provider(id: "test", kind: .ollama, baseURL: URL(string: "https://\(host)")!, auth: .bearer, environment: ["POOL_TEST_CLEF_KEY"])
+        return ClefVerifier(client: DecisionClient(provider: provider, model: "clef-flash"))
+    }
+
+    @Test func aRejectedPickMakesRoomForTheNextCandidate() async throws {
+        let (store, ids) = try await photos(["a", "b", "c"])
         let answers = [0.1, 0.9, 0.7]
         HTTPStub.answer(host: "clef.test") { index, _ in .init(clefAnswer(answers[index])) }
-        let provider = Provider(id: "test", kind: .ollama, baseURL: URL(string: "https://clef.test")!, auth: .bearer, environment: ["POOL_TEST_CLEF_KEY"])
-        let verifier = ClefVerifier(client: DecisionClient(provider: provider, model: "clef-flash"))
-        let verified = try await AreaSearch.verify([result], text: "a dog", perArea: 1, store: store, verifier: verifier)
+        let verified = try await AreaSearch.verify([area(0, ids)], text: "a dog", perArea: 1, store: store, verifier: verifier(host: "clef.test"))
 
         #expect(verified[0].matches.map(\.id) == [ids[1]])
         #expect(verified[0].matches[0].verified == 0.9)
         let headers = HTTPStub.headers(host: "clef.test")
         #expect(headers.count == 2)
         #expect(headers.first?["Authorization"] == "Bearer secret")
+    }
+
+    /// Areas are asked about side by side; the answer keeps the order they came in, and progress counts each once.
+    @Test func manyAreasKeepTheirOrderAndAskOncePerPick() async throws {
+        let (store, ids) = try await photos(["a", "b"])
+        HTTPStub.answer(host: "areas.test") { _, _ in .init(clefAnswer(0.9)) }
+        let done = Mutex([Int]())
+        let areas = (0..<10).map { area($0, $0 == 3 ? [] : ids) }
+        let verified = try await AreaSearch.verify(areas, text: "a dog", perArea: 1, store: store, verifier: verifier(host: "areas.test")) { count, _ in
+            done.withLock { $0.append(count) }
+        }
+
+        #expect(verified.map(\.feature) == Array(0..<10))
+        #expect(verified.map(\.matches.count) == (0..<10).map { $0 == 3 ? 0 : 1 })
+        #expect(HTTPStub.bodies(host: "areas.test").count == 9)
+        #expect(done.withLock { $0 } == Array(1...10))
+    }
+
+    @Test func aRefusedPhotoFailsTheAreasAndStopsAsking() async throws {
+        let (store, ids) = try await photos(["a"])
+        HTTPStub.answer(host: "refused.test") { _, _ in .init(status: 401, [:]) }
+        let areas = (0..<40).map { area($0, ids) }
+        let error = await #expect(throws: PoolError.self) {
+            try await AreaSearch.verify(areas, text: "a dog", perArea: 1, store: store, verifier: verifier(host: "refused.test"))
+        }
+        #expect(error?.code == "model.key_rejected")
+        #expect(HTTPStub.bodies(host: "refused.test").count <= AreaSearch.remoteAreasAtOnce)
     }
 }
