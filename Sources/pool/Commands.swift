@@ -382,22 +382,19 @@ struct AreasCommand: AsyncParsableCommand {
                 }
                 Progress.finish()
                 if let failure = answer.failure {
-                    guard var part = Output.PartialAreas(finished: answer.finished, of: results) else { throw failure }
-                    if format == "ndjson" {
-                        Self.printHits(answer.finished)
-                        part.items = nil
-                    } else if format == "table" {
-                        Self.printRows(answer.finished)
-                        let missing = part.missing.prefix(10).map { "#\($0)" }.joined(separator: ", ")
-                        let more = part.missing.count > 10 ? " and \(part.missing.count - 10) more" : ""
-                        printError("Partial: \(answer.finished.count) of \(part.totalCount) areas finished. Missing: \(missing)\(more)\n")
-                    }
-                    partial.withLock { [part] in $0 = part }
+                    Self.keep(answer.finished, of: results, format: format, in: partial)
                     throw failure
                 }
                 results = answer.finished
             }
-            if let sheets { try await writeSheets(results, store: store, folder: sheets) }
+            if let sheets {
+                do throws(PoolError) {
+                    try await writeSheets(results, store: store, folder: sheets)
+                } catch {
+                    if verify { Self.keep(results, of: results, format: format, in: partial) }
+                    throw error
+                }
+            }
             switch format {
             case "geojson":
                 print(AreaSearch.geoJSON(collection, results: results))
@@ -415,6 +412,21 @@ struct AreasCommand: AsyncParsableCommand {
                 printError("\(summary)\n")
             }
         }
+    }
+
+    /// Prints what is paid for before the command fails: lines at once, a document as `partial` of the error's.
+    private static func keep(_ finished: [AreaResult], of all: [AreaResult], format: String, in partial: borrowing Mutex<Output.PartialAreas?>) {
+        guard var part = Output.PartialAreas(finished: finished, of: all) else { return }
+        if format == "ndjson" {
+            printHits(finished)
+            part.items = nil
+        } else if format == "table" {
+            printRows(finished)
+            let missing = part.missing.prefix(10).map { "#\($0)" }.joined(separator: ", ")
+            let more = part.missing.count > 10 ? " and \(part.missing.count - 10) more" : ""
+            printError("Partial: \(finished.count) of \(part.totalCount) areas finished.\(missing.isEmpty ? "" : " Missing: \(missing)\(more)")\n")
+        }
+        partial.withLock { [part] in $0 = part }
     }
 
     private static func printHits(_ results: [AreaResult]) {
