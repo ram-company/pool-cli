@@ -42,14 +42,15 @@ jobs:
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
       # What the pinned packages compile to. The checkout gives the package's own sources new times, so they are always
-      # compiled again; a run with other pins starts from the nearest build. A release never reads it.
+      # compiled again. A pull request with other pins starts from the nearest build; main starts clean, since a module that
+      # left the package could still satisfy an import there. A release never reads the cache.
       - name: Restore the release build
         id: build-cache
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
         with:
           path: .build
           key: pool-cli-build-release-xcode-27.2-${{ hashFiles('Package.swift', 'Package.resolved') }}
-          restore-keys: pool-cli-build-release-xcode-27.2-
+          restore-keys: ${{ github.event_name == 'pull_request' && 'pool-cli-build-release-xcode-27.2-' || '' }}
 
       # The configuration a release builds, from the committed Package.resolved as a release does.
       - name: Build the release binary
@@ -165,7 +166,7 @@ jobs:
         with:
           path: .build
           key: pool-cli-build-debug-xcode-27.2-${{ hashFiles('Package.swift', 'Package.resolved') }}
-          restore-keys: pool-cli-build-debug-xcode-27.2-
+          restore-keys: ${{ github.event_name == 'pull_request' && 'pool-cli-build-debug-xcode-27.2-' || '' }}
 
       - name: Test
         run: |
@@ -201,7 +202,7 @@ jobs:
         with:
           path: .build
           key: pool-cli-build-release-tests-xcode-27.2-${{ hashFiles('Package.swift', 'Package.resolved') }}
-          restore-keys: pool-cli-build-release-tests-xcode-27.2-
+          restore-keys: ${{ github.event_name == 'pull_request' && 'pool-cli-build-release-tests-xcode-27.2-' || '' }}
 
       - name: Test in release mode
         run: |
