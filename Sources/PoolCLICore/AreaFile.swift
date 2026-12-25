@@ -54,11 +54,8 @@ public enum AreaFile: Sendable {
         }
         var areas = [Area](), kept = [Data]()
         for feature in features {
-            // Valid GeoJSON: it has no area, and the output still gives it back at its own number.
-            guard let geometry = feature["geometry"] as? [String: Any] else {
-                kept.append((try? JSONSerialization.data(withJSONObject: feature)) ?? Data())
-                continue
-            }
+            // A null geometry is valid GeoJSON: no area, but the output gives the feature back at its own number.
+            let geometry = feature["geometry"] as? [String: Any] ?? [:]
             let properties = feature["properties"] as? [String: Any]
             let name = (properties?["name"] ?? properties?["title"]) as? String
             var featureRadius = radius
