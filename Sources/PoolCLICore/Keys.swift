@@ -94,11 +94,18 @@ public enum Keys: Sendable {
         try change { $0[provider.keyAccount] = trimmed }
     }
 
-    /// Whether there was a key to remove.
+    /// Whether there was a key to remove: the one for the provider's address, else those left from an earlier address
+    /// or from a provider the settings no longer name.
     public static func remove(_ id: String, config: PoolSettings, in file: URL = url) throws(PoolError) -> Bool {
-        let provider = try Provider.named(id, config: config)
+        let provider = Provider.all(config: config).first { $0.id == id }
         var stored = false
-        try change(in: file) { keys in stored = keys.removeValue(forKey: provider.keyAccount) != nil }
+        try change(in: file) { keys in
+            let accounts = keys.keys.filter { $0 == id || $0.hasPrefix("\(id)@") }
+            let current = accounts.filter { $0 == provider?.keyAccount }
+            for account in current.isEmpty ? accounts : current { keys[account] = nil }
+            stored = !accounts.isEmpty
+        }
+        if !stored, provider == nil { _ = try Provider.named(id, config: config) }
         return stored
     }
 
