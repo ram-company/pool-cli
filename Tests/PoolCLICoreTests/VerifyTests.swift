@@ -108,4 +108,14 @@ private func clefAnswer(_ probability: Double) -> [String: Any] {
         #expect(error?.code == "model.key_rejected")
         #expect(HTTPStub.bodies(host: "refused.test").count <= AreaSearch.remoteAreasAtOnce)
     }
+
+    @Test(.timeLimit(.minutes(1))) func aStopWhileAskingIsCancelled() async throws {
+        let (store, ids) = try await photos(["a"])
+        HTTPStub.answer(host: "busy.test") { _, _ in .init(status: 429, headers: ["Retry-After": "60"], [:]) }
+        let areas = (0..<10).map { area($0, ids) }
+        let asking = Task { try await AreaSearch.verify(areas, text: "a dog", perArea: 1, store: store, verifier: verifier(host: "busy.test")) }
+        while HTTPStub.bodies(host: "busy.test").count < AreaSearch.remoteAreasAtOnce { try await Task.sleep(for: .milliseconds(5)) }
+        asking.cancel()
+        await #expect(throws: PoolError.cancelled) { try await asking.value }
+    }
 }

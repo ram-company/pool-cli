@@ -47,52 +47,72 @@ extension AreaSearch {
         verifier: ClefVerifier,
         progress: @Sendable (Int, Int) -> Void = { _, _ in },
     ) async throws(PoolError) -> [AreaResult] {
+        let atOnce = verifier.client.provider.isRemote ? remoteAreasAtOnce : 1
         let answers = await withTaskGroup(of: (index: Int, answer: Result<AreaResult, PoolError>).self) { group in
-            var pending = results.enumerated().makeIterator()
-            func addNext() {
-                guard let (index, result) = pending.next() else { return }
-                group.addTask {
-                    do {
-                        return (index, .success(try await verified(result, text: text, perArea: perArea, store: store, verifier: verifier)))
-                    } catch {
-                        return (index, .failure(PoolError.wrap(error)))
-                    }
-                }
+            var answers = [Int: Result<AreaResult, PoolError>](), asking = 0
+            // The first failure ends the command: no other area is started after it.
+            func failed(_ error: PoolError) -> [Result<AreaResult, PoolError>] {
+                group.cancelAll()
+                return [.failure(error)]
             }
-            for _ in 0..<(verifier.client.provider.isRemote ? remoteAreasAtOnce : 1) { addNext() }
-            var answers = [Int: Result<AreaResult, PoolError>]()
-            for await (index, answer) in group {
+            func finish(_ index: Int, _ answer: Result<AreaResult, PoolError>) {
+                asking -= 1
                 answers[index] = answer
-                // The first failure ends the command: no other photo is sent after it.
-                if case .failure = answer {
-                    group.cancelAll()
-                    return [answer]
+                if case .success = answer { progress(answers.count, results.count) }
+            }
+            for (index, result) in results.enumerated() {
+                if asking == atOnce, let (index, answer) = await group.next() {
+                    finish(index, answer)
+                    if case .failure(let error) = answer { return failed(error) }
                 }
-                progress(answers.count, results.count)
-                addNext()
+                // One area's photos load at a time: more at once from iCloud could run past their deadline, and a pick
+                // without its photo is skipped.
+                let images: [String: CGImage]
+                switch await loaded(result, store: store) {
+                case .success(let all): images = all
+                case .failure(let error): return failed(error)
+                }
+                asking += 1
+                // The answer comes whole from `asked`: Swift 6.4.2 miscompiles a typed catch in this closure under -O.
+                group.addTask { (index, await asked(result, images: images, text: text, perArea: perArea, verifier: verifier)) }
+            }
+            for await (index, answer) in group {
+                finish(index, answer)
+                if case .failure(let error) = answer { return failed(error) }
             }
             return results.indices.compactMap { answers[$0] }
         }
         return try answers.map { answer throws(PoolError) in try answer.get() }
     }
 
-    private static func verified(
-        _ result: AreaResult, text: String, perArea: Int, store: PhotoStore, verifier: ClefVerifier,
-    ) async throws(PoolError) -> AreaResult {
-        let records = try fromIndex { () throws(IndexError) in try store.records(ids: result.matches.map(\.id)) }
-        let moments = Dictionary(result.matches.compactMap { hit in hit.moment.map { (hit.id, $0) } }, uniquingKeysWith: { first, _ in first })
-        let images = try await Images.loadAll(records, longSide: DecisionClient.longSide, moments: moments)
+    private static func loaded(_ result: AreaResult, store: PhotoStore) async -> Result<[String: CGImage], PoolError> {
+        do throws(PoolError) {
+            let records = try fromIndex { () throws(IndexError) in try store.records(ids: result.matches.map(\.id)) }
+            let moments = Dictionary(result.matches.compactMap { hit in hit.moment.map { (hit.id, $0) } }, uniquingKeysWith: { first, _ in first })
+            return .success(try await Images.loadAll(records, longSide: DecisionClient.longSide, moments: moments))
+        } catch {
+            return .failure(error)
+        }
+    }
+
+    private static func asked(
+        _ result: AreaResult, images: [String: CGImage], text: String, perArea: Int, verifier: ClefVerifier,
+    ) async -> Result<AreaResult, PoolError> {
         var kept = [AreaHit]()
-        for var hit in result.matches where kept.count < perArea {
-            if Task.isCancelled { throw .cancelled }
-            guard let image = images[hit.id] else { continue }
-            let probability = try await verifier.probability(that: image, shows: text)
-            guard probability >= ClefVerifier.threshold else { continue }
-            hit.verified = (probability * 1000).rounded() / 1000
-            kept.append(hit)
+        do throws(PoolError) {
+            for var hit in result.matches where kept.count < perArea {
+                if Task.isCancelled { throw .cancelled }
+                guard let image = images[hit.id] else { continue }
+                let probability = try await verifier.probability(that: image, shows: text)
+                guard probability >= ClefVerifier.threshold else { continue }
+                hit.verified = (probability * 1000).rounded() / 1000
+                kept.append(hit)
+            }
+        } catch {
+            return .failure(error)
         }
         var result = result
         result.matches = kept
-        return result
+        return .success(result)
     }
 }
