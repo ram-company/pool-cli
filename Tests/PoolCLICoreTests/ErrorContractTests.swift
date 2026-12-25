@@ -40,10 +40,12 @@ import Testing
         }
     }
 
-    /// `pool commands` and the docs' error page print each catalog entry's hint, so a sample that carries
-    /// nothing where the hint lists something would print a list with nothing in it.
-    @Test func noCatalogHintListsNothing() {
+    /// The guide promises `{code, message, hint, retrySafe}`: an agent reads the hint for the fix. `pool commands` and
+    /// the docs' error page print each catalog entry's hint, so a sample that carries nothing where the hint lists
+    /// something would print a list with nothing in it.
+    @Test func everyCodeCarriesAHintThatListsSomething() {
         for error in PoolError.catalog {
+            #expect(error.hint?.isEmpty == false, "\(error.code) has no hint")
             #expect(error.hint?.contains(": .") != true, "\(error.code)")
         }
     }
@@ -373,13 +375,6 @@ import Testing
             try await Places.install(in: places, archive: archive, sha256: "00", downloader: downloader)
         }
         #expect(!Places.isInstalled(in: places) && downloader.requests.isEmpty)
-    }
-
-    /// The guide promises `{code, message, hint, retrySafe}`: an agent reads the hint for the fix.
-    @Test func everyCodeCarriesAHint() {
-        for error in PoolError.catalog {
-            #expect(error.hint?.isEmpty == false, "\(error.code) has no hint")
-        }
     }
 
     @Test func aLimitAndAnOffsetOutOfRangeSayTheirBoundsAndTheNumberGiven() {
