@@ -50,10 +50,10 @@ import Testing
 }
 
 @Suite(.hermetic) struct DecidersCommandTests {
-    @Test func aDeciderWhoseProviderIsUnknownLeavesTheRestListed() throws {
+    @Test func aDeciderWhoseProviderIsUnknownLeavesTheRestListed() {
         var config = PoolSettings()
         config.deciders = [Decider(id: "lost", provider: "nowhere", model: "m")]
-        let (rows, broken) = try DecidersCommand.rows(config: config)
+        let (rows, broken) = DecidersCommand.rows(config: config)
         #expect(rows.map(\.id) == Deciders.builtIn.map(\.id))
         #expect(broken.map(\.id) == ["lost"] && broken.first?.error.message.contains("nowhere") == true)
     }
