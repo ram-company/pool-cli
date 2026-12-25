@@ -57,8 +57,10 @@ extension AreaSearch {
             var answers = [Int: Result<AreaResult, PoolError>](), asking = 0
             // The first failure ends the command: no other area is started after it.
             func failed(_ error: PoolError) -> [Result<AreaResult, PoolError>] {
+                // Read first: a cancelled area reports its cancellation to the pace too.
+                let first = pace.failure ?? error
                 group.cancelAll()
-                return [.failure(pace.failure ?? error)]
+                return [.failure(first)]
             }
             func finish(_ index: Int, _ answer: Result<AreaResult, PoolError>) {
                 asking -= 1
