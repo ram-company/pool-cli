@@ -47,10 +47,8 @@ import Testing
         var moved = PoolSettings()
         moved.providers = [.init(id: "gemini", baseURL: URL(string: "https://proxy.example/v1")!)]
         try Keys.change(in: folder.file) { $0 = ["gemini": "one", "gemini@proxy.example": "two", "lab@lab.example": "three"] }
-        // The key of the address in use goes first, then the one left from before.
         #expect(try Keys.remove("gemini", config: moved, in: folder.file))
-        #expect(try Keys.load(from: folder.file).keys.sorted() == ["gemini", "lab@lab.example"])
-        #expect(try Keys.remove("gemini", config: moved, in: folder.file))
+        #expect(try Keys.load(from: folder.file) == ["lab@lab.example": "three"])
         #expect(try !Keys.remove("gemini", config: moved, in: folder.file))
         #expect(try Keys.remove("lab", config: PoolSettings(), in: folder.file))
         // A provider nothing knows is still an error.
