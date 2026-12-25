@@ -95,7 +95,8 @@ public enum Keys: Sendable {
     }
 
     /// Whether there was a key to remove.
-    public static func remove(_ provider: Provider, in file: URL = url) throws(PoolError) -> Bool {
+    public static func remove(_ id: String, config: PoolSettings, in file: URL = url) throws(PoolError) -> Bool {
+        let provider = try Provider.named(id, config: config)
         var stored = false
         try change(in: file) { keys in stored = keys.removeValue(forKey: provider.keyAccount) != nil }
         return stored

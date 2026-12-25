@@ -100,7 +100,7 @@ struct KeysCommand: AsyncParsableCommand, NeedsNoPrivacyGrant {
         func run() async throws {
             let format = output.resolved
             try await runCommand(format: format) { [provider] () throws(PoolError) in
-                let removed = try Keys.remove(try Provider.named(provider.lowercased(), config: try PoolSettings.load()))
+                let removed = try Keys.remove(provider.lowercased(), config: try PoolSettings.load())
                 printDone(removed ? "Removed the \(provider.lowercased()) key." : "No \(provider.lowercased()) key was stored; nothing changed.", format: format)
             }
         }
