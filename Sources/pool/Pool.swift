@@ -517,10 +517,7 @@ struct ListingOptions: ParsableArguments {
 
 enum Dates {
     static func day(_ text: String) throws(PoolError) -> Date {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = .current
-        formatter.dateFormat = "yyyy-MM-dd"
+        let formatter = DateFormatter.fixed("yyyy-MM-dd")
         // The formatter alone also takes other separators, such as 2024/06/15.
         guard text.wholeMatch(of: /\d{4}-\d{2}-\d{2}/) != nil, let date = formatter.date(from: text) else {
             throw .query(.invalidDate("\(text) is not a date: dates are YYYY-MM-DD."))
@@ -793,8 +790,7 @@ func printNext(_ next: [Next]) {
 
 enum Table {
     static func print(_ rows: [MatchRow]) {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyy-MM-dd HH:mm"
+        let formatter = DateFormatter.fixed("yyyy-MM-dd HH:mm")
         var lines = [["#", "date", "kind", "score", "place", "area", "m", "id"]]
         for (index, row) in rows.enumerated() {
             lines.append([

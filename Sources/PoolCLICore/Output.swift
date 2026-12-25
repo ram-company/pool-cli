@@ -337,3 +337,14 @@ extension AreaSearch {
         return String(decoding: data, as: UTF8.self)
     }
 }
+
+extension DateFormatter {
+    /// A date in a format of pool's own, in this Mac's time zone.
+    @_spi(PoolCLI) public static func fixed(_ format: String) -> DateFormatter {
+        let formatter = DateFormatter()
+        // Without it the year is the Mac's calendar's: 2569 for 2026 in the Buddhist one.
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = format
+        return formatter
+    }
+}
