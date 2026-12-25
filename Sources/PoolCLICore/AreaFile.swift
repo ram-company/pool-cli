@@ -23,6 +23,8 @@ public enum AreaFile: Sendable {
 
     static func csvCollection(_ text: String, radius: Double) throws(QueryError) -> AreaCollection {
         var areas = [Area](), features = [Data]()
+        // A spreadsheet's export starts with a byte order mark, which would make the first latitude no number.
+        let text = text.hasPrefix("\u{FEFF}") ? text.dropFirst() : text[...]
         for (number, line) in text.split(whereSeparator: \.isNewline).enumerated() {
             let fields = line.split(separator: ",", maxSplits: 2).map { $0.trimmingCharacters(in: .whitespaces) }
             guard fields.count >= 2, let lat = Double(fields[0]), let lon = Double(fields[1]) else {
@@ -54,7 +56,11 @@ public enum AreaFile: Sendable {
         }
         var areas = [Area](), kept = [Data]()
         for feature in features {
-            guard let geometry = feature["geometry"] as? [String: Any] else { continue }
+            // Valid GeoJSON: it has no area, and the output still gives it back at its own number.
+            guard let geometry = feature["geometry"] as? [String: Any] else {
+                kept.append((try? JSONSerialization.data(withJSONObject: feature)) ?? Data())
+                continue
+            }
             let properties = feature["properties"] as? [String: Any]
             let name = (properties?["name"] ?? properties?["title"]) as? String
             var featureRadius = radius

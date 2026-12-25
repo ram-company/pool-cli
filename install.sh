@@ -34,9 +34,9 @@ old_licences() {
   done
 }
 
-# Who signed a copy, as macOS names it: the certificate, or "ad hoc".
+# Who signed a copy, as macOS names it: the certificate, "ad hoc", or "nobody" for a copy without a readable signature.
 signer() {
-  codesign -dvv "$1" 2>&1 | awk -F= '/^Authority=/ && !seen++ { name = $2 } /^Signature=adhoc/ { name = "ad hoc" } END { print name }'
+  { codesign -dvv "$1" 2>&1 || true; } | awk -F= '/^Authority=/ && !seen++ { name = $2 } /^Signature=adhoc/ { name = "ad hoc" } END { print (name == "" ? "nobody" : name) }'
 }
 
 work=""

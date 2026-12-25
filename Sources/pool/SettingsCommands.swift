@@ -100,7 +100,7 @@ struct KeysCommand: AsyncParsableCommand, NeedsNoPrivacyGrant {
         func run() async throws {
             let format = output.resolved
             try await runCommand(format: format) { [provider] () throws(PoolError) in
-                let removed = try Keys.remove(try Provider.named(provider.lowercased(), config: try PoolSettings.load()))
+                let removed = try Keys.remove(provider.lowercased(), config: try PoolSettings.load())
                 printDone(removed ? "Removed the \(provider.lowercased()) key." : "No \(provider.lowercased()) key was stored; nothing changed.", format: format)
             }
         }
@@ -236,17 +236,31 @@ struct DecidersCommand: AsyncParsableCommand {
     @OptionGroup var page: PageOptions
     @OptionGroup var output: OutputOptions
 
+    struct Row: Encodable { let id: String; let provider: String; let model: String; let uploadsPhotos: Bool; let active: Bool }
+
+    /// What the settings hold wrong for one decider is said about that one: this is the list a person fixes it from.
+    static func rows(config: PoolSettings) throws(PoolError) -> (rows: [Row], broken: [(id: String, error: PoolError)]) {
+        let chosen = config.verify?.decider ?? Deciders.defaultID
+        var rows = [Row](), broken = [(id: String, error: PoolError)]()
+        for decider in Deciders.all(config: config) {
+            do throws(PoolError) {
+                let provider = try Provider.named(decider.provider, config: config)
+                rows.append(Row(id: decider.id, provider: decider.provider, model: decider.model, uploadsPhotos: provider.isRemote, active: decider.id == chosen))
+            } catch {
+                guard case .config = error else { throw error }
+                broken.append((decider.id, error))
+            }
+        }
+        return (rows, broken)
+    }
+
     func run() async throws {
         let format = output.resolved
         try await runCommand(format: format) { [list, page] () throws(PoolError) in
             try list.check("pool deciders")
             let config = try PoolSettings.load()
-            struct Row: Encodable { let id: String; let provider: String; let model: String; let uploadsPhotos: Bool; let active: Bool }
-            let chosen = config.verify?.decider ?? Deciders.defaultID
-            let all = try Deciders.all(config: config).map { decider throws(PoolError) in
-                Row(id: decider.id, provider: decider.provider, model: decider.model,
-                    uploadsPhotos: try Provider.named(decider.provider, config: config).isRemote, active: decider.id == chosen)
-            }
+            let (all, broken) = try Self.rows(config: config)
+            for decider in broken { printError("warning: the decider \(Output.terminalSafe(decider.id)) is left out. \(Output.terminalSafe(decider.error.message))\n") }
             let (rows, more) = try page.page(of: all, "deciders")
             printList("pool.deciders/1", rows, totalCount: all.count, more: more, format: format, id: \.id) {
                 for row in rows {

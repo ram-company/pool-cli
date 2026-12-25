@@ -101,6 +101,14 @@ install_from "$prefix" "$(source_folder mark-upgrade upgrade)"
 check "an upgrade replaces the mark of an earlier installer with the new one" \
   '[ -f "$share/.installed-by-pool-installer" ] && [ ! -e "$share/.installed-by-mise-sdk-cli-install" ] && [ "$("$prefix/bin/pool")" = upgrade ]'
 
+prefix="$root/unsigned"
+install_from "$prefix" "$(source_folder unsigned-first first)"
+rm -rf "$prefix/share/pool/$app/Contents/_CodeSignature"
+printf '#!/bin/sh\necho damaged\n' > "$prefix/share/pool/$app/Contents/MacOS/pool"
+codesign --remove-signature "$prefix/share/pool/$app" 2> /dev/null || true
+check "a copy without a signature is replaced" \
+  'install_from "$prefix" "$(source_folder unsigned-new new)" && [ "$("$prefix/bin/pool")" = new ]'
+
 prefix="$root/piped"
 POOL_INSTALL_PREFIX="$prefix" POOL_INSTALL_FROM="$(source_folder piped-new piped)" bash < "$installer" > "$root/out.txt" 2>&1
 check "the installer works read from stdin, as a download runs it" '[ "$("$prefix/bin/pool")" = piped ]'

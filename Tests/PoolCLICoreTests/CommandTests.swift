@@ -23,6 +23,14 @@ import Testing
     }
 }
 
+@Suite(.hermetic) struct AreasCommandTests {
+    @Test func verifyingLooksAtThreeTimesThePicksUpToTheLargestNumber() {
+        #expect(AreasCommand.candidates(4, verify: true) == 12)
+        #expect(AreasCommand.candidates(4, verify: false) == 4)
+        #expect(AreasCommand.candidates(.max, verify: true) > .max / 2)
+    }
+}
+
 @Suite(.hermetic) struct ServiceCommandTests {
     @Test func aServiceThatCouldNotBeStoppedOrRemovedIsAFailure() throws {
         let folder = temporaryURL("service")
@@ -46,6 +54,16 @@ import Testing
         #expect(!FileManager.default.fileExists(atPath: plist.path))
         // Nothing installed is nothing to remove.
         try ServiceCommand.Uninstall.remove(loaded: false, stop: { }, plist: plist)
+    }
+}
+
+@Suite(.hermetic) struct DecidersCommandTests {
+    @Test func aDeciderWhoseProviderIsUnknownLeavesTheRestListed() throws {
+        var config = PoolSettings()
+        config.deciders = [Decider(id: "lost", provider: "nowhere", model: "m")]
+        let (rows, broken) = try DecidersCommand.rows(config: config)
+        #expect(rows.map(\.id) == Deciders.builtIn.map(\.id))
+        #expect(broken.map(\.id) == ["lost"] && broken.first?.error.message.contains("nowhere") == true)
     }
 }
 

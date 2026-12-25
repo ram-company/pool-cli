@@ -36,10 +36,23 @@ import Testing
     @Test func removingAKeySaysWhetherOneWasStored() throws {
         let folder = Folder()
         defer { folder.remove() }
-        let gemini = try Provider.named("gemini", config: PoolSettings())
-        try Keys.change(in: folder.file) { $0[gemini.keyAccount] = "one" }
-        #expect(try Keys.remove(gemini, in: folder.file))
-        #expect(try !Keys.remove(gemini, in: folder.file))
+        try Keys.change(in: folder.file) { $0["gemini"] = "one" }
+        #expect(try Keys.remove("gemini", config: PoolSettings(), in: folder.file))
+        #expect(try !Keys.remove("gemini", config: PoolSettings(), in: folder.file))
+    }
+
+    @Test func aKeyIsRemovedAlsoWhenItsProviderMovedOrIsGone() throws {
+        let folder = Folder()
+        defer { folder.remove() }
+        var moved = PoolSettings()
+        moved.providers = [.init(id: "gemini", baseURL: URL(string: "https://proxy.example/v1")!)]
+        try Keys.change(in: folder.file) { $0 = ["gemini": "one", "gemini@proxy.example": "two", "lab@lab.example": "three"] }
+        #expect(try Keys.remove("gemini", config: moved, in: folder.file))
+        #expect(try Keys.load(from: folder.file) == ["lab@lab.example": "three"])
+        #expect(try !Keys.remove("gemini", config: moved, in: folder.file))
+        #expect(try Keys.remove("lab", config: PoolSettings(), in: folder.file))
+        // A provider nothing knows is still an error.
+        #expect(throws: PoolError.self) { try Keys.remove("lab", config: PoolSettings(), in: folder.file) }
     }
 
     @Test func aFileOtherUsersCanReadIsRefusedWithItsFix() throws {
