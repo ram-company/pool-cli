@@ -39,7 +39,26 @@ public enum Output: Sendable {
         let schema = "pool.error/1"
         let success = false
         let error: Body
+        let partial: PartialAreas?
         let next: [Next]?
+    }
+
+    /// What `pool areas --verify` finished before it failed, as `partial` of the error document: never a result of its own.
+    @_spi(PoolCLI) public struct PartialAreas: Sendable, Encodable {
+        /// The finished areas, as `data.items` lists them. Nil with ndjson, whose lines came before.
+        public var items: [AreaResult]?
+        /// The numbers of the features that were not finished.
+        public let missing: [Int]
+        /// How many areas a complete result has.
+        public let totalCount: Int
+
+        /// Nil when nothing was finished.
+        public init?(finished: [AreaResult], of all: [AreaResult]) {
+            guard !finished.isEmpty else { return nil }
+            items = finished
+            missing = Set(all.map(\.feature)).subtracting(finished.map(\.feature)).sorted()
+            totalCount = all.count
+        }
     }
 
     private struct Listing<Item: Encodable, Extra: Encodable>: Encodable {
@@ -75,13 +94,17 @@ public enum Output: Sendable {
     }
 
     public static func envelope(_ error: PoolError, next extra: [Next] = []) -> String {
+        envelope(error, partial: nil, next: extra)
+    }
+
+    @_spi(PoolCLI) public static func envelope(_ error: PoolError, partial: PartialAreas?, next extra: [Next] = []) -> String {
         let next = error.next + extra
         var progress: IndexProgress?
         if case .indexing(let value) = error { progress = value }
         return json(Failure(error: .init(
             code: error.code, message: error.message, hint: error.hint, retrySafe: error.isRetrySafe,
             suggestions: error.suggestions.isEmpty ? nil : error.suggestions, progress: progress,
-        ), next: next.isEmpty ? nil : next))
+        ), partial: partial, next: next.isEmpty ? nil : next))
     }
 
     /// Text from files and the library made safe to print on a terminal (PoolKit's `PeopleNames.terminalSafe`).

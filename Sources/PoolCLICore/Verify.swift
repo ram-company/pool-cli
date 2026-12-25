@@ -39,6 +39,7 @@ extension AreaSearch {
 
     /// Keeps, per area, the first `perArea` candidates (in rank order) Clef says show `text`, so a
     /// rejected pick makes room for the next one. A video is judged on its best moment.
+    /// A failure or a stop comes back with the areas finished before it: their answers are paid for.
     @_spi(PoolCLI) public static func verify(
         _ results: [AreaResult],
         text: String,
@@ -47,38 +48,42 @@ extension AreaSearch {
         verifier: ClefVerifier,
         progress: @Sendable (Int, Int) -> Void = { _, _ in },
         paused: @escaping @Sendable (Duration) -> Void = { _ in },
-    ) async throws(PoolError) -> [AreaResult] {
+    ) async -> (finished: [AreaResult], failure: PoolError?) {
         var verifier = verifier
         let pace = verifier.client.pace ?? RequestPace(onPause: paused)
         verifier.client.pace = pace
         let paced = verifier
         let atOnce = verifier.client.provider.isRemote ? remoteAreasAtOnce : 1
-        let answers = await withTaskGroup(of: (index: Int, answer: Result<AreaResult, PoolError>).self) { group in
-            var answers = [Int: Result<AreaResult, PoolError>](), asking = 0
+        return await withTaskGroup(of: (index: Int, answer: Result<AreaResult, PoolError>).self) { group in
+            var finished = [Int: AreaResult](), asking = 0
+            var inOrder: [AreaResult] { results.indices.compactMap { finished[$0] } }
             // The first failure ends the command: no other area is started after it.
-            func failed(_ error: PoolError) -> [Result<AreaResult, PoolError>] {
+            func failed(_ error: PoolError) async -> (finished: [AreaResult], failure: PoolError?) {
                 // Read first: a cancelled area reports its cancellation to the pace too.
                 let first = pace.failure ?? error
                 group.cancelAll()
-                return [.failure(first)]
+                // An area answered in full meanwhile counts too.
+                for await (index, answer) in group { finish(index, answer) }
+                return (inOrder, first)
             }
             func finish(_ index: Int, _ answer: Result<AreaResult, PoolError>) {
                 asking -= 1
-                answers[index] = answer
-                if case .success = answer { progress(answers.count, results.count) }
+                guard case .success(let area) = answer else { return }
+                finished[index] = area
+                progress(finished.count, results.count)
             }
             for (index, result) in results.enumerated() {
                 if asking == atOnce, let (index, answer) = await group.next() {
                     finish(index, answer)
-                    if case .failure(let error) = answer { return failed(error) }
+                    if case .failure(let error) = answer { return await failed(error) }
                 }
-                if let error = pace.failure { return failed(error) }
+                if let error = pace.failure { return await failed(error) }
                 // One area's photos load at a time: more at once from iCloud could run past their deadline, and a pick
                 // without its photo is skipped.
                 let images: [String: CGImage]
                 switch await loaded(result, store: store) {
                 case .success(let all): images = all
-                case .failure(let error): return failed(error)
+                case .failure(let error): return await failed(error)
                 }
                 asking += 1
                 // The answer comes whole from `asked`: Swift 6.4.2 miscompiles a typed catch in this closure under -O.
@@ -86,11 +91,10 @@ extension AreaSearch {
             }
             for await (index, answer) in group {
                 finish(index, answer)
-                if case .failure(let error) = answer { return failed(error) }
+                if case .failure(let error) = answer { return await failed(error) }
             }
-            return results.indices.compactMap { answers[$0] }
+            return (inOrder, nil)
         }
-        return try answers.map { answer throws(PoolError) in try answer.get() }
     }
 
     private static func loaded(_ result: AreaResult, store: PhotoStore) async -> Result<[String: CGImage], PoolError> {

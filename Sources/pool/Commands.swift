@@ -1,6 +1,7 @@
 import ArgumentParser
 import Darwin
 import Foundation
+import Synchronization
 @_spi(PoolCLI) import PoolCLICore
 @_spi(PoolCLI) import PoolIndexSQLite
 @_spi(PoolCLI) import PoolSearch
@@ -352,7 +353,8 @@ struct AreasCommand: AsyncParsableCommand {
     func run() async throws {
         let format = json ? "json" : format?.rawValue ?? (isatty(STDOUT_FILENO) == 1 ? "table" : "geojson")
         let errorFormat: Format = format == "table" ? .table : .json
-        try await runCommand(format: errorFormat) { [file, texts, radius, perArea, minScore, distinct, verify, decider, acceptUpload, photos, sheets, model] () throws(PoolError) in
+        let partial = Mutex<Output.PartialAreas?>(nil)
+        try await runCommand(format: errorFormat, partial: { partial.withLock { $0 } }) { [file, texts, radius, perArea, minScore, distinct, verify, decider, acceptUpload, photos, sheets, model] () throws(PoolError) in
             guard perArea >= 0 else { throw .query(.invalidArgument("--per-area cannot be negative.")) }
             guard !verify || !texts.isEmpty else { throw .query(.invalidArgument("--verify needs text to ask about.")) }
             let meters = try Distance.meters(radius)
@@ -373,12 +375,27 @@ struct AreasCommand: AsyncParsableCommand {
             var results = try await AreaSearch(store: store, embedding: embedding).results(collection, options: options)
             if verify {
                 let client = try decisionClient(decider, acceptUpload: acceptUpload)
-                results = try await AreaSearch.verify(results, text: texts[0], perArea: perArea, store: store, verifier: ClefVerifier(client: client)) { done, total in
+                let answer = await AreaSearch.verify(results, text: texts[0], perArea: perArea, store: store, verifier: ClefVerifier(client: client)) { done, total in
                     Progress.line("Asking \(client.model): \(done) of \(total) areas")
                 } paused: { wait in
                     Progress.line("\(client.model) is over its rate limit: waiting \(wait.components.seconds) s")
                 }
                 Progress.finish()
+                if let failure = answer.failure {
+                    guard var part = Output.PartialAreas(finished: answer.finished, of: results) else { throw failure }
+                    if format == "ndjson" {
+                        Self.printHits(answer.finished)
+                        part.items = nil
+                    } else if format == "table" {
+                        Self.printRows(answer.finished)
+                        let missing = part.missing.prefix(10).map { "#\($0)" }.joined(separator: ", ")
+                        let more = part.missing.count > 10 ? " and \(part.missing.count - 10) more" : ""
+                        printError("Partial: \(answer.finished.count) of \(part.totalCount) areas finished. Missing: \(missing)\(more)\n")
+                    }
+                    partial.withLock { [part] in $0 = part }
+                    throw failure
+                }
+                results = answer.finished
             }
             if let sheets { try await writeSheets(results, store: store, folder: sheets) }
             switch format {
@@ -387,20 +404,9 @@ struct AreasCommand: AsyncParsableCommand {
             case "json":
                 print(Output.list("pool.areas/1", results))
             case "ndjson":
-                for result in results {
-                    for (rank, hit) in result.matches.enumerated() {
-                        struct Row: Encodable { let feature: Int; let name: String?; let rank: Int; let hit: AreaHit }
-                        print(Output.json(Row(feature: result.feature, name: result.name, rank: rank + 1, hit: hit)))
-                    }
-                }
+                Self.printHits(results)
             default:
-                for result in results where result.count > 0 {
-                    let scores = result.matches.map { hit in
-                        (hit.score.map { String(format: "%.2f", $0) } ?? hit.kind) + (hit.moment.map { "@\(Int($0.seconds))s" } ?? "")
-                    }.joined(separator: " ")
-                    let folded = result.folded > 0 ? ", \(result.folded) folded" : ""
-                    print("#\(result.feature) \(Output.terminalSafe(result.name ?? ""))  \(result.count) inside\(folded)  \(scores)")
-                }
+                Self.printRows(results)
                 let covered = results.filter { $0.count > 0 }.count
                 let matched = results.filter { !$0.matches.isEmpty }.count
                 let summary = texts.isEmpty
@@ -408,6 +414,25 @@ struct AreasCommand: AsyncParsableCommand {
                     : "\(matched) of \(results.count) areas have a match; \(covered) have photos inside"
                 printError("\(summary)\n")
             }
+        }
+    }
+
+    private static func printHits(_ results: [AreaResult]) {
+        for result in results {
+            for (rank, hit) in result.matches.enumerated() {
+                struct Row: Encodable { let feature: Int; let name: String?; let rank: Int; let hit: AreaHit }
+                print(Output.json(Row(feature: result.feature, name: result.name, rank: rank + 1, hit: hit)))
+            }
+        }
+    }
+
+    private static func printRows(_ results: [AreaResult]) {
+        for result in results where result.count > 0 {
+            let scores = result.matches.map { hit in
+                (hit.score.map { String(format: "%.2f", $0) } ?? hit.kind) + (hit.moment.map { "@\(Int($0.seconds))s" } ?? "")
+            }.joined(separator: " ")
+            let folded = result.folded > 0 ? ", \(result.folded) folded" : ""
+            print("#\(result.feature) \(Output.terminalSafe(result.name ?? ""))  \(result.count) inside\(folded)  \(scores)")
         }
     }
 

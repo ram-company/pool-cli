@@ -549,6 +549,7 @@ enum Distance {
 /// `endSignals` false leaves SIGTERM and SIGHUP to a command that restores something of its own first.
 func runCommand(
     format: Format, endSignals: Bool = true, stopsCleanly: @Sendable (PoolError) -> Bool = { _ in false }, nextWhenCancelled: [Next] = [],
+    partial: @Sendable () -> Output.PartialAreas? = { nil },
     _ work: @escaping @Sendable () async throws(PoolError) -> Void,
 ) async throws {
     let task = Task { () async -> PoolError? in
@@ -598,7 +599,7 @@ func runCommand(
     if format == .table || format == .ids {
         printFailure(error, next: extra)
     } else {
-        print(Output.envelope(error, next: extra))
+        print(Output.envelope(error, partial: partial(), next: extra))
     }
     let ended = firstStop.withLock { $0?.signal }.flatMap { $0 == SIGINT ? nil : 128 + $0 }
     throw ExitCode(stopsCleanly(error) ? 0 : error == .cancelled ? ended ?? error.exitCode : error.exitCode)
