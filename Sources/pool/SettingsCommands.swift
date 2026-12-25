@@ -239,7 +239,7 @@ struct DecidersCommand: AsyncParsableCommand {
     struct Row: Encodable { let id: String; let provider: String; let model: String; let uploadsPhotos: Bool; let active: Bool }
 
     /// What the settings hold wrong for one decider is said about that one: this is the list a person fixes it from.
-    static func rows(config: PoolSettings) -> (rows: [Row], broken: [(id: String, error: PoolError)]) {
+    static func rows(config: PoolSettings) throws(PoolError) -> (rows: [Row], broken: [(id: String, error: PoolError)]) {
         let chosen = config.verify?.decider ?? Deciders.defaultID
         var rows = [Row](), broken = [(id: String, error: PoolError)]()
         for decider in Deciders.all(config: config) {
@@ -247,6 +247,7 @@ struct DecidersCommand: AsyncParsableCommand {
                 let provider = try Provider.named(decider.provider, config: config)
                 rows.append(Row(id: decider.id, provider: decider.provider, model: decider.model, uploadsPhotos: provider.isRemote, active: decider.id == chosen))
             } catch {
+                guard case .config = error else { throw error }
                 broken.append((decider.id, error))
             }
         }
@@ -258,7 +259,7 @@ struct DecidersCommand: AsyncParsableCommand {
         try await runCommand(format: format) { [list, page] () throws(PoolError) in
             try list.check("pool deciders")
             let config = try PoolSettings.load()
-            let (all, broken) = Self.rows(config: config)
+            let (all, broken) = try Self.rows(config: config)
             for decider in broken { printError("warning: the decider \(Output.terminalSafe(decider.id)) is left out. \(Output.terminalSafe(decider.error.message))\n") }
             let (rows, more) = try page.page(of: all, "deciders")
             printList("pool.deciders/1", rows, totalCount: all.count, more: more, format: format, id: \.id) {
