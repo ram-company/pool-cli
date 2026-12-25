@@ -236,17 +236,25 @@ struct DecidersCommand: AsyncParsableCommand {
     @OptionGroup var page: PageOptions
     @OptionGroup var output: OutputOptions
 
+    struct Row: Encodable { let id: String; let provider: String; let model: String; let uploadsPhotos: Bool; let active: Bool }
+
+    static func rows(config: PoolSettings) throws(PoolError) -> (rows: [Row], broken: [(id: String, error: PoolError)]) {
+        let chosen = config.verify?.decider ?? Deciders.defaultID
+        var rows = [Row](), broken = [(id: String, error: PoolError)]()
+        for decider in Deciders.all(config: config) {
+            let provider = try Provider.named(decider.provider, config: config)
+            rows.append(Row(id: decider.id, provider: decider.provider, model: decider.model, uploadsPhotos: provider.isRemote, active: decider.id == chosen))
+        }
+        return (rows, broken)
+    }
+
     func run() async throws {
         let format = output.resolved
         try await runCommand(format: format) { [list, page] () throws(PoolError) in
             try list.check("pool deciders")
             let config = try PoolSettings.load()
-            struct Row: Encodable { let id: String; let provider: String; let model: String; let uploadsPhotos: Bool; let active: Bool }
-            let chosen = config.verify?.decider ?? Deciders.defaultID
-            let all = try Deciders.all(config: config).map { decider throws(PoolError) in
-                Row(id: decider.id, provider: decider.provider, model: decider.model,
-                    uploadsPhotos: try Provider.named(decider.provider, config: config).isRemote, active: decider.id == chosen)
-            }
+            let (all, broken) = try Self.rows(config: config)
+            for decider in broken { printError("warning: the decider \(Output.terminalSafe(decider.id)) is left out. \(Output.terminalSafe(decider.error.message))\n") }
             let (rows, more) = try page.page(of: all, "deciders")
             printList("pool.deciders/1", rows, totalCount: all.count, more: more, format: format, id: \.id) {
                 for row in rows {

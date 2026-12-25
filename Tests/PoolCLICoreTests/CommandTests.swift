@@ -49,6 +49,16 @@ import Testing
     }
 }
 
+@Suite(.hermetic) struct DecidersCommandTests {
+    @Test func aDeciderWhoseProviderIsUnknownLeavesTheRestListed() throws {
+        var config = PoolSettings()
+        config.deciders = [Decider(id: "lost", provider: "nowhere", model: "m")]
+        let (rows, broken) = try DecidersCommand.rows(config: config)
+        #expect(rows.map(\.id) == Deciders.builtIn.map(\.id))
+        #expect(broken.map(\.id) == ["lost"] && broken.first?.error.message.contains("nowhere") == true)
+    }
+}
+
 @Suite(.hermetic) struct LogFileTests {
     @Test func aLogPastItsLimitStartsAgainAndKeepsTheOneBefore() throws {
         let folder = temporaryURL("log")
