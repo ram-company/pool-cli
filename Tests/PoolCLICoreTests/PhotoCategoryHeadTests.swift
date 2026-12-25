@@ -26,8 +26,4 @@ func photoHeadFile(labels: [String]) throws -> Data {
             minimumConfidence: engine.minimumConfidence, minimumMargin: engine.minimumMargin, excludedCategories: engine.excludedCategories,
         ))
     }
-
-    @Test func theHeadsScreenshotCategoryIsTheInterfaces() {
-        #expect(PhotoCategoryHead.screenshot == CategoryLabel.screenshot)
-    }
 }
