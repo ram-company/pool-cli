@@ -83,6 +83,8 @@ public struct DecisionClient: Sendable {
 
     public let provider: Provider
     public let model: String
+    /// Set for requests that wait out a rate limit together.
+    var pace: RequestPace?
 
     public init(provider: Provider, model: String) {
         self.provider = provider
@@ -120,7 +122,7 @@ public struct DecisionClient: Sendable {
         let (url, headers, body) = try request(state: state, jpeg: jpeg, questions: questions.mapValues(\.json))
         let object: [String: Any]
         do {
-            object = try await HTTP.post(url, headers: headers, json: body, timeout: 120)
+            object = try await HTTP.post(url, headers: headers, json: body, timeout: 120, pace: pace)
         } catch .model(.remoteFailed(let reason)) {
             throw .verifier(reason)
         }
