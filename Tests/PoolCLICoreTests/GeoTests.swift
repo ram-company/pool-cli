@@ -19,6 +19,13 @@ import Testing
         #expect(areas[2].match(Coordinate(latitude: 1.5, longitude: 0.5)) == nil)
     }
 
+    @Test func aFeatureWithoutGeometryKeepsItsPlace() throws {
+        let json = #"{"type":"FeatureCollection","features":[{"type":"Feature","geometry":null,"properties":{"name":"Nowhere"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[1,1]},"properties":{"name":"Spot"}}]}"#
+        let collection = try AreaFile.geoJSONCollection(Data(json.utf8), radius: 100)
+        #expect(collection.features.count == 2)
+        #expect(collection.areas.map(\.name) == ["Spot"] && collection.areas.map(\.feature) == [1])
+    }
+
     @Test func aPolygonWithHolesAndARadiusThatIsNoDistanceAreRefused() throws {
         let holed = #"{"type":"Polygon","coordinates":[[[0,0],[0,4],[4,4],[4,0],[0,0]],[[1,1],[1,2],[2,2],[2,1],[1,1]]]}"#
         let multi = #"{"type":"MultiPolygon","coordinates":[[[[0,0],[0,4],[4,4],[4,0],[0,0]],[[1,1],[1,2],[2,2],[2,1],[1,1]]]]}"#
