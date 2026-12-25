@@ -391,6 +391,7 @@ struct AreasCommand: AsyncParsableCommand {
                 do throws(PoolError) {
                     try await writeSheets(results, store: store, folder: sheets)
                 } catch {
+                    Progress.finish()
                     if verify { Self.keep(results, of: results, format: format, in: partial) }
                     throw error
                 }
