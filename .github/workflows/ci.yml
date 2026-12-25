@@ -14,8 +14,8 @@ permissions:
   contents: read
 
 jobs:
-  test:
-    name: Build and test
+  release-binary:
+    name: Release binary
     # GitHub's Xcode 27 image has Xcode 27.2, the toolchain a release is built with.
     runs-on: xcode-27
     timeout-minutes: 90
@@ -41,16 +41,27 @@ jobs:
             echo "- pool's lowest supported macOS (Package.swift): $floor"
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
-      # The configuration a release builds, from the committed Package.resolved as a release does; the tests build debug.
+      # What the pinned packages compile to. The checkout gives the package's own sources new times, so they are always
+      # compiled again. A pull request with other pins starts from the nearest build; main starts clean, since a module that
+      # left the package could still satisfy an import there. A release never reads the cache.
+      - name: Restore the release build
+        id: build-cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: .build
+          key: pool-cli-build-release-xcode-27.2-${{ hashFiles('Package.swift', 'Package.resolved') }}
+          restore-keys: ${{ github.event_name == 'pull_request' && 'pool-cli-build-release-xcode-27.2-' || '' }}
+
+      # The configuration a release builds, from the committed Package.resolved as a release does.
       - name: Build the release binary
         run: swift build -c release --force-resolved-versions
 
-      - name: Test
-        run: |
-          set -o pipefail
-          swift test --force-resolved-versions 2>&1 | tee "$RUNNER_TEMP/test.log"
-          # A run that tested nothing must fail.
-          grep -Eq "Test run with [1-9][0-9]* tests? in [0-9]+ suites? passed" "$RUNNER_TEMP/test.log"
+      - name: Save the release build
+        if: steps.build-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: .build
+          key: ${{ steps.build-cache.outputs.cache-primary-key }}
 
       # PoolKit pins every model file it downloads (Models.published) and the category head, so their sources, in the checkout the build made, are the key.
       - name: Key the search model cache
@@ -134,7 +145,44 @@ jobs:
           git diff --exit-code -- Package.resolved
           python3 .build/pool-kit-notices/Notices/notices.py . --check
 
-  # Beside the long job: Swift 6.4.2 miscompiled a typed catch in a task-group child under -O only, which debug tests miss.
+  test:
+    name: Test
+    runs-on: xcode-27
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
+        with:
+          persist-credentials: false
+
+      - name: Select Xcode 27.2
+        run: |
+          sudo xcode-select --switch /Applications/Xcode_27.2.app
+          swift --version
+
+      - name: Restore the debug build
+        id: build-cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: .build
+          key: pool-cli-build-debug-xcode-27.2-${{ hashFiles('Package.swift', 'Package.resolved') }}
+          restore-keys: ${{ github.event_name == 'pull_request' && 'pool-cli-build-debug-xcode-27.2-' || '' }}
+
+      - name: Test
+        run: |
+          set -o pipefail
+          swift test --force-resolved-versions 2>&1 | tee "$RUNNER_TEMP/test.log"
+          # A run that tested nothing must fail.
+          grep -Eq "Test run with [1-9][0-9]* tests? in [0-9]+ suites? passed" "$RUNNER_TEMP/test.log"
+
+      - name: Save the debug build
+        if: steps.build-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: .build
+          key: ${{ steps.build-cache.outputs.cache-primary-key }}
+
+  # Beside the debug tests: Swift 6.4.2 miscompiled a typed catch in a task-group child under -O only, which debug tests miss.
   release-tests:
     name: Test in release mode
     runs-on: xcode-27
@@ -148,11 +196,26 @@ jobs:
       - name: Select Xcode 27.2
         run: sudo xcode-select --switch /Applications/Xcode_27.2.app
 
+      - name: Restore the release-tests build
+        id: build-cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: .build
+          key: pool-cli-build-release-tests-xcode-27.2-${{ hashFiles('Package.swift', 'Package.resolved') }}
+          restore-keys: ${{ github.event_name == 'pull_request' && 'pool-cli-build-release-tests-xcode-27.2-' || '' }}
+
       - name: Test in release mode
         run: |
           set -o pipefail
           swift test -c release --force-resolved-versions 2>&1 | tee "$RUNNER_TEMP/release-test.log"
           grep -Eq "Test run with [1-9][0-9]* tests? in [0-9]+ suites? passed" "$RUNNER_TEMP/release-test.log"
+
+      - name: Save the release-tests build
+        if: steps.build-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: .build
+          key: ${{ steps.build-cache.outputs.cache-primary-key }}
 
   # A release pushes the cask to the tap only once it is public, too late to learn it is malformed.
   cask:
