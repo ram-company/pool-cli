@@ -59,10 +59,11 @@ final class SameOriginRedirects: NSObject, URLSessionTaskDelegate {
 }
 
 /// JSON over HTTPS with the retries every provider asks for: 429 and 5xx back off, honouring
-/// `Retry-After`, and so do a timeout and a dropped connection; other failures are final.
+/// `Retry-After`, and so do a timeout and a dropped connection; other failures are final. With a `pace`, a 429
+/// pauses every request that shares it instead.
 enum HTTP {
     static func post(
-        _ url: URL, headers: [String: String], json: [String: Any], timeout: TimeInterval = 60,
+        _ url: URL, headers: [String: String], json: [String: Any], timeout: TimeInterval = 60, pace: RequestPace? = nil,
     ) async throws(PoolError) -> [String: Any] {
         var request = URLRequest(url: url, timeoutInterval: timeout)
         request.httpMethod = "POST"
@@ -75,6 +76,7 @@ enum HTTP {
         }
         var attempt = 0
         while true {
+            let round = try await pace?.turn() ?? 0
             attempt += 1
             let wait: Duration
             do {
@@ -84,18 +86,24 @@ enum HTTP {
                     guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
                         throw PoolError.model(.remoteFailed("\(url.host() ?? "the provider") answered with something other than a JSON object"))
                     }
+                    pace?.answered(in: round)
                     return object
                 }
+                let retryAfter = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Retry-After").flatMap(Double.init)
+                    .flatMap { Duration(seconds: min($0, 60)) }
+                if status == 429, let pace, pace.refused(in: round, retryAfter: retryAfter) {
+                    attempt -= 1
+                    continue
+                }
                 let body = String(decoding: data.prefix(400), as: UTF8.self)
-                guard status == 429 || status >= 500, attempt < 5 else {
+                guard status == 429 && pace == nil || status >= 500, attempt < 5 else {
                     let answer = "\(url.host() ?? "the provider") answered HTTP \(status): \(body)"
                     // Gemini answers a bad key with 400, not 401.
                     if status == 401 || status == 403 || body.contains("API_KEY_INVALID") { throw PoolError.model(.keyRejected(answer)) }
                     if status == 400 || status == 413 || status == 422 { throw PoolError.model(.remoteRejected(answer)) }
                     throw PoolError.model(.remoteFailed(answer))
                 }
-                let retryAfter = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Retry-After").flatMap(Double.init)
-                wait = retryAfter.flatMap { Duration(seconds: min($0, 60)) } ?? .seconds(pow(2, Double(attempt - 1)))
+                wait = retryAfter ?? .seconds(pow(2, Double(attempt - 1)))
             } catch let error as PoolError {
                 throw error
             } catch {

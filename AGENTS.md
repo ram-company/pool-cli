@@ -66,6 +66,7 @@ Sources/PoolCLICore/  The core library: index store, indexer, search, images, ou
                          backend (`EmbeddingService(model:)`)
   Subprocess.swift       Runs a child process without parking a thread; cancelling terminates it
   Remote.swift           Remote embedding models (Gemini, Voyage) and the HTTP client with retries
+  RequestPace.swift      The pace `pool areas --verify`'s requests share: a 429 pauses them all, a failure stops them all
   Describe.swift         Describers (Apple on-device, Ollama, Gemini) and `pool index --describe`
   Keys.swift             Provider API keys: environment first, then the keys file only its owner reads
   Uninstall.swift        `pool uninstall`: what pool keeps, listed with sizes, and removed item by item

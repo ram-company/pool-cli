@@ -11,6 +11,25 @@ private func clefAnswer(_ probability: Double) -> [String: Any] {
     ["result": ["answers": ["match": ["type": "score", "probabilities": ["0": 1 - probability, "1": probability, "2": 0]]]], "success": true]
 }
 
+/// A clock whose sleepers wake at once, at the time they asked for.
+private final class JumpingClock: Clock {
+    struct Instant: InstantProtocol {
+        var offset = Swift.Duration.zero
+        func advanced(by duration: Swift.Duration) -> Instant { Instant(offset: offset + duration) }
+        func duration(to other: Instant) -> Swift.Duration { other.offset - offset }
+        static func < (left: Instant, right: Instant) -> Bool { left.offset < right.offset }
+    }
+
+    private let current = Mutex(Instant())
+    var now: Instant { current.withLock { $0 } }
+    let minimumResolution = Duration.zero
+
+    func sleep(until deadline: Instant, tolerance: Duration?) async throws {
+        try Task.checkCancellation()
+        current.withLock { $0 = max($0, deadline) }
+    }
+}
+
 @Suite(.hermetic) struct VerifyTests {
     @Test func everyProviderShapeGivesTheSameAnswers() throws {
         let ollama = #"{"answers":{"match":{"type":"score","probabilities":{"0":0.25,"1":0.5,"2":0.25}},"label":{"type":"choice","choice":"food","probabilities":{"food":0.9,"pet":0.1}}},"usage":{"input_tokens":429}}"#
@@ -109,12 +128,60 @@ private func clefAnswer(_ probability: Double) -> [String: Any] {
         #expect(HTTPStub.bodies(host: "refused.test").count <= AreaSearch.remoteAreasAtOnce)
     }
 
+    /// Twelve requests a minute, with a clock that jumps to the end of each wait.
+    @Test(arguments: [true, false]) func aLimitAMinuteIsWaitedOutByEveryAreaTogether(saysWhen: Bool) async throws {
+        let (store, ids) = try await photos(["a"])
+        let clock = JumpingClock(), host = "limited-\(saysWhen).test", sent = Mutex([Int: Int]()), refused = Mutex(0), pauses = Mutex([Duration]())
+        HTTPStub.answer(host: host) { _, _ in
+            let second = Int(clock.now.offset.components.seconds)
+            let isOver = sent.withLock { sent in
+                if sent[second / 60, default: 0] == 12 { return true }
+                sent[second / 60, default: 0] += 1
+                return false
+            }
+            guard isOver else { return .init(clefAnswer(0.9)) }
+            refused.withLock { $0 += 1 }
+            return .init(status: 429, headers: saysWhen ? ["Retry-After": "\(60 - second % 60)"] : [:], [:])
+        }
+        var verifier = verifier(host: host)
+        verifier.client.pace = RequestPace(clock: clock) { pause in pauses.withLock { $0.append(pause) } }
+        let verified = try await AreaSearch.verify((0..<30).map { area($0, ids) }, text: "a dog", perArea: 1, store: store, verifier: verifier)
+
+        #expect(verified.map(\.matches.count) == Array(repeating: 1, count: 30))
+        #expect(sent.withLock { $0.values.reduce(0, +) } == 30)
+        // Each wait is shared: at most the requests already on their way are refused at its end.
+        #expect(refused.withLock { $0 } <= pauses.withLock { $0.count } * AreaSearch.remoteAreasAtOnce)
+        if saysWhen { #expect(pauses.withLock { $0 } == [.seconds(60), .seconds(60)]) }
+    }
+
+    @Test func aLimitThatNeverLiftsFailsAfterMoreThanAMinute() async throws {
+        let clock = JumpingClock()
+        HTTPStub.answer(host: "never.test") { _, _ in .init(status: 429, [:]) }
+        let error = await #expect(throws: PoolError.self) {
+            try await HTTP.post(URL(string: "https://never.test/v1")!, headers: [:], json: [:], pace: RequestPace(clock: clock))
+        }
+        #expect(error?.code == "model.remote_failed")
+        #expect(clock.now.offset == .seconds(63))
+        #expect(HTTPStub.bodies(host: "never.test").count == 7)
+    }
+
+    @Test func afterAFailureNoOtherRequestOfTheRunIsSent() async throws {
+        let pace = RequestPace()
+        HTTPStub.answer(host: "stopped.test") { _, _ in .init(["ok": true]) }
+        pace.stop(.model(.keyRejected("no")))
+        let error = await #expect(throws: PoolError.self) {
+            try await HTTP.post(URL(string: "https://stopped.test/v1")!, headers: [:], json: [:], pace: pace)
+        }
+        #expect(error?.code == "model.key_rejected")
+        #expect(HTTPStub.bodies(host: "stopped.test").isEmpty)
+    }
+
     @Test(.timeLimit(.minutes(1))) func aStopWhileAskingIsCancelled() async throws {
         let (store, ids) = try await photos(["a"])
         HTTPStub.answer(host: "busy.test") { _, _ in .init(status: 429, headers: ["Retry-After": "60"], [:]) }
         let areas = (0..<10).map { area($0, ids) }
         let asking = Task { try await AreaSearch.verify(areas, text: "a dog", perArea: 1, store: store, verifier: verifier(host: "busy.test")) }
-        while HTTPStub.bodies(host: "busy.test").count < AreaSearch.remoteAreasAtOnce { try await Task.sleep(for: .milliseconds(5)) }
+        while HTTPStub.bodies(host: "busy.test").isEmpty { try await Task.sleep(for: .milliseconds(5)) }
         asking.cancel()
         await #expect(throws: PoolError.cancelled) { try await asking.value }
     }

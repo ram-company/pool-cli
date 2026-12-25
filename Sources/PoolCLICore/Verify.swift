@@ -11,7 +11,7 @@ public import Foundation
 public struct ClefVerifier: Sendable {
     public static let threshold = 0.5
 
-    let client: DecisionClient
+    var client: DecisionClient
 
     public init(client: DecisionClient) {
         self.client = client
@@ -46,7 +46,12 @@ extension AreaSearch {
         store: PhotoStore,
         verifier: ClefVerifier,
         progress: @Sendable (Int, Int) -> Void = { _, _ in },
+        paused: @escaping @Sendable (Duration) -> Void = { _ in },
     ) async throws(PoolError) -> [AreaResult] {
+        var verifier = verifier
+        let pace = verifier.client.pace ?? RequestPace(onPause: paused)
+        verifier.client.pace = pace
+        let paced = verifier
         let atOnce = verifier.client.provider.isRemote ? remoteAreasAtOnce : 1
         let answers = await withTaskGroup(of: (index: Int, answer: Result<AreaResult, PoolError>).self) { group in
             var answers = [Int: Result<AreaResult, PoolError>](), asking = 0
@@ -74,7 +79,7 @@ extension AreaSearch {
                 }
                 asking += 1
                 // The answer comes whole from `asked`: Swift 6.4.2 miscompiles a typed catch in this closure under -O.
-                group.addTask { (index, await asked(result, images: images, text: text, perArea: perArea, verifier: verifier)) }
+                group.addTask { (index, await asked(result, images: images, text: text, perArea: perArea, verifier: paced, pace: pace)) }
             }
             for await (index, answer) in group {
                 finish(index, answer)
@@ -96,7 +101,7 @@ extension AreaSearch {
     }
 
     private static func asked(
-        _ result: AreaResult, images: [String: CGImage], text: String, perArea: Int, verifier: ClefVerifier,
+        _ result: AreaResult, images: [String: CGImage], text: String, perArea: Int, verifier: ClefVerifier, pace: RequestPace,
     ) async -> Result<AreaResult, PoolError> {
         var kept = [AreaHit]()
         do throws(PoolError) {
@@ -109,6 +114,8 @@ extension AreaSearch {
                 kept.append(hit)
             }
         } catch {
+            // The group sees this only once the next area's photos have loaded; the other areas stop asking now.
+            pace.stop(error)
             return .failure(error)
         }
         var result = result
