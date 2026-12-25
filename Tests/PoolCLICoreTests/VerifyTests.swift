@@ -92,7 +92,7 @@ private final class JumpingClock: Clock {
         let (store, ids) = try await photos(["a", "b", "c"])
         let answers = [0.1, 0.9, 0.7]
         HTTPStub.answer(host: "clef.test") { index, _ in .init(clefAnswer(answers[index])) }
-        let verified = try await AreaSearch.verify([area(0, ids)], text: "a dog", perArea: 1, store: store, verifier: verifier(host: "clef.test"))
+        let verified = await AreaSearch.verify([area(0, ids)], text: "a dog", perArea: 1, store: store, verifier: verifier(host: "clef.test")).finished
 
         #expect(verified[0].matches.map(\.id) == [ids[1]])
         #expect(verified[0].matches[0].verified == 0.9)
@@ -107,9 +107,9 @@ private final class JumpingClock: Clock {
         HTTPStub.answer(host: "areas.test") { _, _ in .init(clefAnswer(0.9)) }
         let done = Mutex([Int]())
         let areas = (0..<10).map { area($0, $0 == 3 ? [] : ids) }
-        let verified = try await AreaSearch.verify(areas, text: "a dog", perArea: 1, store: store, verifier: verifier(host: "areas.test")) { count, _ in
+        let verified = await AreaSearch.verify(areas, text: "a dog", perArea: 1, store: store, verifier: verifier(host: "areas.test")) { count, _ in
             done.withLock { $0.append(count) }
-        }
+        }.finished
 
         #expect(verified.map(\.feature) == Array(0..<10))
         #expect(verified.map(\.matches.count) == (0..<10).map { $0 == 3 ? 0 : 1 })
@@ -124,10 +124,9 @@ private final class JumpingClock: Clock {
         var verifier = verifier(host: "refused.test")
         let pace = RequestPace()
         verifier.client.pace = pace
-        let error = await #expect(throws: PoolError.self) {
-            try await AreaSearch.verify(areas, text: "a dog", perArea: 1, store: store, verifier: verifier)
-        }
-        #expect(error?.code == "model.key_rejected")
+        let answer = await AreaSearch.verify(areas, text: "a dog", perArea: 1, store: store, verifier: verifier)
+        #expect(answer.failure?.code == "model.key_rejected")
+        #expect(answer.finished.isEmpty)
         #expect(pace.failure?.code == "model.key_rejected")
         #expect(HTTPStub.bodies(host: "refused.test").count <= AreaSearch.remoteAreasAtOnce)
     }
@@ -149,7 +148,7 @@ private final class JumpingClock: Clock {
         }
         var verifier = verifier(host: host)
         verifier.client.pace = RequestPace(clock: clock) { pause in pauses.withLock { $0.append(pause) } }
-        let verified = try await AreaSearch.verify((0..<30).map { area($0, ids) }, text: "a dog", perArea: 1, store: store, verifier: verifier)
+        let verified = await AreaSearch.verify((0..<30).map { area($0, ids) }, text: "a dog", perArea: 1, store: store, verifier: verifier).finished
 
         #expect(verified.map(\.matches.count) == Array(repeating: 1, count: 30))
         #expect(sent.withLock { $0.values.reduce(0, +) } == 30)
@@ -193,9 +192,52 @@ private final class JumpingClock: Clock {
         let (store, ids) = try await photos(["a"])
         HTTPStub.answer(host: "busy.test") { _, _ in .init(status: 429, headers: ["Retry-After": "60"], [:]) }
         let areas = (0..<10).map { area($0, ids) }
-        let asking = Task { try await AreaSearch.verify(areas, text: "a dog", perArea: 1, store: store, verifier: verifier(host: "busy.test")) }
+        let asking = Task { await AreaSearch.verify(areas, text: "a dog", perArea: 1, store: store, verifier: verifier(host: "busy.test")) }
         while HTTPStub.bodies(host: "busy.test").isEmpty { try await Task.sleep(for: .milliseconds(5)) }
         asking.cancel()
-        await #expect(throws: PoolError.cancelled) { try await asking.value }
+        #expect(await asking.value.failure == .cancelled)
+    }
+
+    @Test func aFailureKeepsTheAreasFinishedBeforeIt() async throws {
+        let (store, ids) = try await photos(["a"])
+        // A decider on this Mac is asked one photo at a time, so exactly six answers come before the failure.
+        HTTPStub.answer(host: "127.0.0.1") { index, _ in index < 6 ? .init(clefAnswer(0.9)) : .init(status: 401, [:]) }
+        let areas = (0..<10).map { area($0, ids) }
+        let answer = await AreaSearch.verify(areas, text: "a dog", perArea: 1, store: store, verifier: verifier(host: "127.0.0.1"))
+
+        #expect(answer.failure?.code == "model.key_rejected")
+        #expect(answer.finished.map(\.feature) == Array(0..<6))
+        #expect(answer.finished.allSatisfy { $0.matches.map(\.verified) == [0.9] })
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aStopKeepsTheAreasFinishedBeforeIt() async throws {
+        let (store, ids) = try await photos(["a"])
+        HTTPStub.answer(host: "halted.test") { index, _ in index < 6 ? .init(clefAnswer(0.9)) : .init(status: 429, headers: ["Retry-After": "60"], [:]) }
+        let areas = (0..<10).map { area($0, ids) }, done = Mutex(0)
+        let asking = Task {
+            await AreaSearch.verify(areas, text: "a dog", perArea: 1, store: store, verifier: verifier(host: "halted.test")) { count, _ in done.withLock { $0 = count } }
+        }
+        while done.withLock({ $0 }) < 6 { try await Task.sleep(for: .milliseconds(5)) }
+        asking.cancel()
+
+        let answer = await asking.value
+        #expect(answer.failure == .cancelled)
+        #expect(answer.finished.count == 6)
+        #expect(answer.finished.map(\.feature) == answer.finished.map(\.feature).sorted())
+    }
+
+    /// A reader that knows only the error document still sees a failure, and no `data`.
+    @Test func aPartialResultIsPartOfTheErrorDocument() throws {
+        let areas = (0..<3).map { area($0, ["a"]) }
+        let part = try #require(Output.PartialAreas(finished: [areas[1]], of: areas))
+        let document = try #require(JSONSerialization.jsonObject(with: Data(Output.envelope(.cancelled, partial: part).utf8)) as? [String: Any])
+
+        #expect(document["schema"] as? String == "pool.error/1" && document["success"] as? Bool == false && document["data"] == nil)
+        let partial = try #require(document["partial"] as? [String: Any])
+        #expect(partial["missing"] as? [Int] == [0, 2] && partial["totalCount"] as? Int == 3)
+        #expect((partial["items"] as? [[String: Any]])?.map { $0["feature"] as? Int } == [1])
+
+        #expect(Output.PartialAreas(finished: [], of: areas) == nil)
+        #expect(!Output.envelope(.cancelled).contains("partial"))
     }
 }

@@ -64,4 +64,4 @@ pool search --understand "my dog in Lisbon last summer"
 
 ## Errors
 
-An error is `{schema: "pool.error/1", error: {code, message, hint, retrySafe}, next}`. Follow `next`. Exit codes: 0 ok, 1 error, 3 Photos access, 4 still indexing, 64 bad arguments, 130 cancelled. `storage.newer_version` means a newer pool made the index: tell the person to update pool.
+An error is `{schema: "pool.error/1", error: {code, message, hint, retrySafe}, partial?, next}`. `partial` holds what a failed `pool areas --verify` finished, with `missing`: never the whole answer. Follow `next`. Exit codes: 0 ok, 1 error, 3 Photos access, 4 still indexing, 64 bad arguments, 130 cancelled. `storage.newer_version` means a newer pool made the index: tell the person to update pool.
