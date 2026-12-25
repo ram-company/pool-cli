@@ -165,6 +165,8 @@ public final class ConnectorSession: Sendable {
                 handle.readabilityHandler = nil
                 let status = self.state.withLock { state in
                     state.stderrEnded = true
+                    let line = String(decoding: state.stderr, as: UTF8.self)
+                    if !line.trimmingCharacters(in: .whitespaces).isEmpty { state.lastError = line }
                     return state.exitStatus
                 }
                 if let status { self.ended(reason: "it exited with status \(status)") }
