@@ -26,6 +26,9 @@ for line in sys.stdin:
         if mode == "exit":
             print("out of memory", file=sys.stderr, flush=True)
             sys.exit(3)
+        if mode == "unended":
+            sys.stderr.write("no model")
+            sys.exit(3)
         if mode == "slow":
             time.sleep(30)
         if not os.path.isfile(request["image"]):
@@ -111,6 +114,13 @@ for line in sys.stdin:
         #expect(heard.withLock { $0 } == failure)
         // Nothing more is asked of a program that failed.
         await #expect(throws: FaceModelError.self) { try await session.reader.faces(in: blankImage()) }
+    }
+
+    @Test func lastWordsWithoutANewlineAreHeardToo() async throws {
+        let session = try connector("unended").start()
+        defer { session.close() }
+        await #expect(throws: FaceModelError.self) { try await session.reader.faces(in: blankImage()) }
+        #expect(session.failure?.message.contains("'no model'") == true)
     }
 
     @Test func aProgramThatDoesNotAnswerInTimeIsEndedAndMayBeTriedAgain() async throws {
