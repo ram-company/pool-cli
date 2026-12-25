@@ -86,7 +86,7 @@ enum HTTP {
                     guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
                         throw PoolError.model(.remoteFailed("\(url.host() ?? "the provider") answered with something other than a JSON object"))
                     }
-                    pace?.answered(in: round)
+                    pace?.answered()
                     return object
                 }
                 let retryAfter = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Retry-After").flatMap(Double.init)

@@ -121,10 +121,14 @@ private final class JumpingClock: Clock {
         let (store, ids) = try await photos(["a"])
         HTTPStub.answer(host: "refused.test") { _, _ in .init(status: 401, [:]) }
         let areas = (0..<40).map { area($0, ids) }
+        var verifier = verifier(host: "refused.test")
+        let pace = RequestPace()
+        verifier.client.pace = pace
         let error = await #expect(throws: PoolError.self) {
-            try await AreaSearch.verify(areas, text: "a dog", perArea: 1, store: store, verifier: verifier(host: "refused.test"))
+            try await AreaSearch.verify(areas, text: "a dog", perArea: 1, store: store, verifier: verifier)
         }
         #expect(error?.code == "model.key_rejected")
+        #expect(pace.failure?.code == "model.key_rejected")
         #expect(HTTPStub.bodies(host: "refused.test").count <= AreaSearch.remoteAreasAtOnce)
     }
 
@@ -151,7 +155,7 @@ private final class JumpingClock: Clock {
         #expect(sent.withLock { $0.values.reduce(0, +) } == 30)
         // Each wait is shared: at most the requests already on their way are refused at its end.
         #expect(refused.withLock { $0 } <= pauses.withLock { $0.count } * AreaSearch.remoteAreasAtOnce)
-        if saysWhen { #expect(pauses.withLock { $0 } == [.seconds(60), .seconds(60)]) }
+        if saysWhen { #expect(pauses.withLock { $0.first } == .seconds(60)) }
     }
 
     @Test func aLimitThatNeverLiftsFailsAfterMoreThanAMinute() async throws {
@@ -163,6 +167,15 @@ private final class JumpingClock: Clock {
         #expect(error?.code == "model.remote_failed")
         #expect(clock.now.offset == .seconds(63))
         #expect(HTTPStub.bodies(host: "never.test").count == 7)
+    }
+
+    /// Two of every four requests are refused, faster than the other two are answered.
+    @Test func aRefusalThatOvertakesAnAnswerDoesNotCountAgainstARunThatGoesOn() {
+        let pace = RequestPace(clock: JumpingClock())
+        for round in 0..<20 {
+            #expect(pace.refused(in: round, retryAfter: nil))
+            pace.answered()
+        }
     }
 
     @Test func afterAFailureNoOtherRequestOfTheRunIsSent() async throws {

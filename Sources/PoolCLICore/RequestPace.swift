@@ -59,9 +59,12 @@ final class RequestPace: Sendable {
         return goesOn
     }
 
-    func answered(in round: Int) {
-        state.withLock { if $0.round == round { $0.pauses = 0 } }
+    /// Any answer is progress, also one a faster refusal of the same round came before.
+    func answered() {
+        state.withLock { $0.pauses = 0 }
     }
+
+    var failure: PoolError? { state.withLock(\.failure) }
 
     /// The run failed: a request not sent yet fails the same way.
     func stop(_ error: PoolError) {

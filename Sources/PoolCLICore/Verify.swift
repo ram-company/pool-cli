@@ -70,6 +70,7 @@ extension AreaSearch {
                     finish(index, answer)
                     if case .failure(let error) = answer { return failed(error) }
                 }
+                if let error = pace.failure { return failed(error) }
                 // One area's photos load at a time: more at once from iCloud could run past their deadline, and a pick
                 // without its photo is skipped.
                 let images: [String: CGImage]
