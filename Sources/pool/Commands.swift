@@ -349,6 +349,11 @@ struct AreasCommand: AsyncParsableCommand {
     @Flag(help: "Same as --format json.")
     var json = false
 
+    /// Verifying looks further down each area's ranking, so rejected picks can be replaced.
+    static func candidates(_ perArea: Int, verify: Bool) -> Int {
+        verify ? perArea * 3 : perArea
+    }
+
     func run() async throws {
         let format = json ? "json" : format?.rawValue ?? (isatty(STDOUT_FILENO) == 1 ? "table" : "geojson")
         let errorFormat: Format = format == "table" ? .table : .json
@@ -365,8 +370,7 @@ struct AreasCommand: AsyncParsableCommand {
             let (store, embedding) = try makeStore(model: model.model)
             var options = AreaSearch.Options()
             options.texts = texts
-            // Verifying looks further down each area's ranking, so rejected picks can be replaced.
-            options.perArea = verify ? perArea * 3 : perArea
+            options.perArea = Self.candidates(perArea, verify: verify)
             options.minimumScore = minScore
             options.distinct = distinct
             try photos.apply(to: &options.filters)
