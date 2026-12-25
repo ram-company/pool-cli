@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import Synchronization
 @_spi(PoolCLI) @testable import PoolCLICore
 import Testing
 @_spi(PoolCLI) import PoolSearch
@@ -8,6 +9,25 @@ import Testing
 /// Clef's answer giving "shows it" this probability, in Workers AI's wrapping.
 private func clefAnswer(_ probability: Double) -> [String: Any] {
     ["result": ["answers": ["match": ["type": "score", "probabilities": ["0": 1 - probability, "1": probability, "2": 0]]]], "success": true]
+}
+
+/// A clock whose sleepers wake at once, at the time they asked for.
+private final class JumpingClock: Clock {
+    struct Instant: InstantProtocol {
+        var offset = Swift.Duration.zero
+        func advanced(by duration: Swift.Duration) -> Instant { Instant(offset: offset + duration) }
+        func duration(to other: Instant) -> Swift.Duration { other.offset - offset }
+        static func < (left: Instant, right: Instant) -> Bool { left.offset < right.offset }
+    }
+
+    private let current = Mutex(Instant())
+    var now: Instant { current.withLock { $0 } }
+    let minimumResolution = Duration.zero
+
+    func sleep(until deadline: Instant, tolerance: Duration?) async throws {
+        try Task.checkCancellation()
+        current.withLock { $0 = max($0, deadline) }
+    }
 }
 
 @Suite(.hermetic) struct VerifyTests {
@@ -44,29 +64,138 @@ private func clefAnswer(_ probability: Double) -> [String: Any] {
         #expect(DecisionClient.fitted(try blankImage(width: 640, height: 480)).width == 640)
     }
 
-    @Test func aRejectedPickMakesRoomForTheNextCandidate() async throws {
+    /// A folder of photos in an index, for areas whose picks are read and asked about.
+    private func photos(_ names: [String]) async throws -> (store: PhotoStore, ids: [String]) {
         let root = temporaryURL("verify")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let jpeg = try #require(Images.jpegData(try blankImage(width: 64, height: 48), quality: 0.8))
-        for name in ["a", "b", "c"] { try jpeg.write(to: root.appending(path: "\(name).jpg")) }
+        for name in names { try jpeg.write(to: root.appending(path: "\(name).jpg")) }
         let source = try FolderSource(root: root)
         let store = try PhotoStore(url: root.appending(path: "index.sqlite"), signature: "test")
         let records = try await source.assets()
         _ = try store.sync(records, source: source.id)
-        let ids = records.map(\.id).sorted()
-        let hits = ids.map { AreaHit(id: $0, kind: "photo", date: nil, score: 0.1, moment: nil, meters: 0, verified: nil, latitude: 0, longitude: 0) }
-        let result = AreaResult(feature: 0, name: "spot", count: 3, matches: hits)
+        return (store, records.map(\.id).sorted())
+    }
 
+    private func area(_ feature: Int, _ ids: [String]) -> AreaResult {
+        AreaResult(feature: feature, name: "spot", count: ids.count, matches: ids.map {
+            AreaHit(id: $0, kind: "photo", date: nil, score: 0.1, moment: nil, meters: 0, verified: nil, latitude: 0, longitude: 0)
+        })
+    }
+
+    private func verifier(host: String) -> ClefVerifier {
+        let provider = Provider(id: "test", kind: .ollama, baseURL: URL(string: "https://\(host)")!, auth: .bearer, environment: ["POOL_TEST_CLEF_KEY"])
+        return ClefVerifier(client: DecisionClient(provider: provider, model: "clef-flash"))
+    }
+
+    @Test func aRejectedPickMakesRoomForTheNextCandidate() async throws {
+        let (store, ids) = try await photos(["a", "b", "c"])
         let answers = [0.1, 0.9, 0.7]
         HTTPStub.answer(host: "clef.test") { index, _ in .init(clefAnswer(answers[index])) }
-        let provider = Provider(id: "test", kind: .ollama, baseURL: URL(string: "https://clef.test")!, auth: .bearer, environment: ["POOL_TEST_CLEF_KEY"])
-        let verifier = ClefVerifier(client: DecisionClient(provider: provider, model: "clef-flash"))
-        let verified = try await AreaSearch.verify([result], text: "a dog", perArea: 1, store: store, verifier: verifier)
+        let verified = try await AreaSearch.verify([area(0, ids)], text: "a dog", perArea: 1, store: store, verifier: verifier(host: "clef.test"))
 
         #expect(verified[0].matches.map(\.id) == [ids[1]])
         #expect(verified[0].matches[0].verified == 0.9)
         let headers = HTTPStub.headers(host: "clef.test")
         #expect(headers.count == 2)
         #expect(headers.first?["Authorization"] == "Bearer secret")
+    }
+
+    /// Areas are asked about side by side; the answer keeps the order they came in, and progress counts each once.
+    @Test func manyAreasKeepTheirOrderAndAskOncePerPick() async throws {
+        let (store, ids) = try await photos(["a", "b"])
+        HTTPStub.answer(host: "areas.test") { _, _ in .init(clefAnswer(0.9)) }
+        let done = Mutex([Int]())
+        let areas = (0..<10).map { area($0, $0 == 3 ? [] : ids) }
+        let verified = try await AreaSearch.verify(areas, text: "a dog", perArea: 1, store: store, verifier: verifier(host: "areas.test")) { count, _ in
+            done.withLock { $0.append(count) }
+        }
+
+        #expect(verified.map(\.feature) == Array(0..<10))
+        #expect(verified.map(\.matches.count) == (0..<10).map { $0 == 3 ? 0 : 1 })
+        #expect(HTTPStub.bodies(host: "areas.test").count == 9)
+        #expect(done.withLock { $0 } == Array(1...10))
+    }
+
+    @Test func aRefusedPhotoFailsTheAreasAndStopsAsking() async throws {
+        let (store, ids) = try await photos(["a"])
+        HTTPStub.answer(host: "refused.test") { _, _ in .init(status: 401, [:]) }
+        let areas = (0..<40).map { area($0, ids) }
+        var verifier = verifier(host: "refused.test")
+        let pace = RequestPace()
+        verifier.client.pace = pace
+        let error = await #expect(throws: PoolError.self) {
+            try await AreaSearch.verify(areas, text: "a dog", perArea: 1, store: store, verifier: verifier)
+        }
+        #expect(error?.code == "model.key_rejected")
+        #expect(pace.failure?.code == "model.key_rejected")
+        #expect(HTTPStub.bodies(host: "refused.test").count <= AreaSearch.remoteAreasAtOnce)
+    }
+
+    /// Twelve requests a minute, with a clock that jumps to the end of each wait.
+    @Test(arguments: [true, false]) func aLimitAMinuteIsWaitedOutByEveryAreaTogether(saysWhen: Bool) async throws {
+        let (store, ids) = try await photos(["a"])
+        let clock = JumpingClock(), host = "limited-\(saysWhen).test", sent = Mutex([Int: Int]()), refused = Mutex(0), pauses = Mutex([Duration]())
+        HTTPStub.answer(host: host) { _, _ in
+            let second = Int(clock.now.offset.components.seconds)
+            let isOver = sent.withLock { sent in
+                if sent[second / 60, default: 0] == 12 { return true }
+                sent[second / 60, default: 0] += 1
+                return false
+            }
+            guard isOver else { return .init(clefAnswer(0.9)) }
+            refused.withLock { $0 += 1 }
+            return .init(status: 429, headers: saysWhen ? ["Retry-After": "\(60 - second % 60)"] : [:], [:])
+        }
+        var verifier = verifier(host: host)
+        verifier.client.pace = RequestPace(clock: clock) { pause in pauses.withLock { $0.append(pause) } }
+        let verified = try await AreaSearch.verify((0..<30).map { area($0, ids) }, text: "a dog", perArea: 1, store: store, verifier: verifier)
+
+        #expect(verified.map(\.matches.count) == Array(repeating: 1, count: 30))
+        #expect(sent.withLock { $0.values.reduce(0, +) } == 30)
+        // Each wait is shared: at most the requests already on their way are refused at its end.
+        #expect(refused.withLock { $0 } <= pauses.withLock { $0.count } * AreaSearch.remoteAreasAtOnce)
+        if saysWhen { #expect(pauses.withLock { $0.first } == .seconds(60)) }
+    }
+
+    @Test func aLimitThatNeverLiftsFailsAfterMoreThanAMinute() async throws {
+        let clock = JumpingClock()
+        HTTPStub.answer(host: "never.test") { _, _ in .init(status: 429, [:]) }
+        let error = await #expect(throws: PoolError.self) {
+            try await HTTP.post(URL(string: "https://never.test/v1")!, headers: [:], json: [:], pace: RequestPace(clock: clock))
+        }
+        #expect(error?.code == "model.remote_failed")
+        #expect(clock.now.offset == .seconds(63))
+        #expect(HTTPStub.bodies(host: "never.test").count == 7)
+    }
+
+    /// Two of every four requests are refused, faster than the other two are answered.
+    @Test func aRefusalThatOvertakesAnAnswerDoesNotCountAgainstARunThatGoesOn() {
+        let pace = RequestPace(clock: JumpingClock())
+        for round in 0..<20 {
+            #expect(pace.refused(in: round, retryAfter: nil))
+            pace.answered()
+        }
+    }
+
+    @Test func afterAFailureNoOtherRequestOfTheRunIsSent() async throws {
+        let pace = RequestPace()
+        HTTPStub.answer(host: "stopped.test") { _, _ in .init(["ok": true]) }
+        pace.stop(.model(.keyRejected("no")))
+        let error = await #expect(throws: PoolError.self) {
+            try await HTTP.post(URL(string: "https://stopped.test/v1")!, headers: [:], json: [:], pace: pace)
+        }
+        #expect(error?.code == "model.key_rejected")
+        #expect(HTTPStub.bodies(host: "stopped.test").isEmpty)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aStopWhileAskingIsCancelled() async throws {
+        let (store, ids) = try await photos(["a"])
+        HTTPStub.answer(host: "busy.test") { _, _ in .init(status: 429, headers: ["Retry-After": "60"], [:]) }
+        let areas = (0..<10).map { area($0, ids) }
+        let asking = Task { try await AreaSearch.verify(areas, text: "a dog", perArea: 1, store: store, verifier: verifier(host: "busy.test")) }
+        while HTTPStub.bodies(host: "busy.test").isEmpty { try await Task.sleep(for: .milliseconds(5)) }
+        asking.cancel()
+        await #expect(throws: PoolError.cancelled) { try await asking.value }
     }
 }
