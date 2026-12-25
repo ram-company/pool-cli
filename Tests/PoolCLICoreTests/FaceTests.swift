@@ -4,6 +4,12 @@ import Testing
 @_spi(PoolCLI) import PoolFaces
 
 @Suite(.hermetic) struct FaceTests {
+    @Test func aFaceModelIsNamedInAnyCase() {
+        let internals = HostInternals(photoLibrary: nil, appleFaceEmbedder: { nil }, config: .standard(directory: temporaryURL("faces")))
+        #expect(internals.faceSource(forModel: "Apple") == FaceEmbedders.appleSourceID)
+        #expect(internals.faceSource(forModel: "SFace") == "sface")
+    }
+
     @Test func scoresCountPairsAndFacesAgainstKnownPeople() {
         // Anna's four faces: three in group 1, one alone. Bob's two: one in group 1, one in group 2.
         let truth: [Int64: String] = [1: "anna", 2: "anna", 3: "anna", 4: "anna", 5: "bob", 6: "bob"]
